@@ -141,6 +141,9 @@
                 </div>
             </div>
             <div class="flex flex-wrap justify-center gap-1.5">
+                <button id="hud-fullscreen-btn" class="text-[11px] bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-500/40 px-2.5 py-1 rounded-full text-emerald-300 font-semibold transition flex items-center gap-1">
+                    <span>⛶</span> מסך מלא
+                </button>
                 <button id="hud-reload-btn" class="text-[11px] bg-slate-800/90 hover:bg-slate-700 border border-sky-500/40 px-2.5 py-1 rounded-full text-sky-300 font-semibold transition flex items-center gap-1">
                     <span>🔄</span> טעינה
                 </button>
@@ -224,10 +227,13 @@
     </div>
 
     <!-- START SCREEN -->
-    <div id="start-screen" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/92 backdrop-blur-md p-3 sm:p-4">
-        <div class="scrollable-area max-w-md w-full max-h-[94vh] overflow-y-auto bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl text-center animate-pop">
-            <div class="flex justify-between items-center mb-3">
+    <div id="start-screen" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/92 backdrop-blur-md p-2 sm:p-4">
+        <div class="scrollable-area max-w-2xl w-full max-h-[96vh] overflow-y-auto bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-2xl text-center animate-pop">
+            <div class="flex flex-wrap justify-between items-center gap-1.5 mb-2">
                 <div class="flex items-center gap-1.5">
+                    <button id="main-fullscreen-btn" class="text-xs bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 px-2.5 py-1.5 rounded-full text-emerald-300 font-bold flex items-center gap-1">
+                        <span>⛶</span> מסך מלא לרוחב
+                    </button>
                     <button id="main-sound-btn" class="text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1.5 rounded-full text-slate-300 font-semibold">
                         🔊 קול
                     </button>
@@ -240,132 +246,109 @@
                 </button>
             </div>
 
-            <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-2xl mb-2 shadow-lg">
-                🚜
-            </div>
-            <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white mb-1">זירת הכלים הטקטיים</h1>
-            <p class="text-xs text-slate-400 mb-4">סבסוב 360° + קדימה/אחורה בסטיק אחד • מחסנית נטענת יחסית</p>
-
-            <!-- Player Callsign Input -->
-            <div class="mb-4 text-right">
-                <label class="block text-[11px] font-bold text-slate-400 mb-1">שם המפקד שלך בזירה:</label>
-                <input id="player-name-input" type="text" maxlength="14" value="מפקד_1" placeholder="הכנס כינוי..."
-                    class="w-full bg-slate-950 border border-slate-700 focus:border-blue-500 rounded-xl px-3.5 py-2 text-sm font-bold text-white outline-none text-right">
+            <div class="flex items-center justify-center gap-3 mb-2">
+                <div class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-xl shadow-lg">
+                    🚜
+                </div>
+                <div class="text-right">
+                    <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">זירת הכלים הטקטיים</h1>
+                    <p class="text-[11px] text-slate-400">סבסוב 360° מיידי לפי הגלגלת • משחק לרוחב במסך מלא</p>
+                </div>
             </div>
 
-            <!-- Mode Tabs: Solo vs Online Friends -->
-            <div class="grid grid-cols-2 gap-1.5 bg-slate-950 p-1.5 rounded-2xl border border-slate-800 mb-4">
-                <button id="tab-solo" class="py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs sm:text-sm shadow transition">
-                    🤖 משחק מהיר (בוטים)
-                </button>
-                <button id="tab-online" class="py-2.5 rounded-xl text-slate-400 hover:text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5">
-                    <span>🌐</span> משחק מקוון עם חברים
-                </button>
+            <!-- Player Callsign & Mode Tabs -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3 text-right">
+                <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-2.5">
+                    <label class="block text-[11px] font-bold text-slate-400 mb-1">שם הלוחם שלך:</label>
+                    <input id="player-name-input" type="text" maxlength="16" value="מפקד_1"
+                        class="w-full bg-slate-900 border border-slate-700 focus:border-blue-500 rounded-xl px-3 py-1.5 text-xs font-bold text-white outline-none text-right">
+                </div>
+                <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 items-center">
+                    <button id="tab-solo" class="py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs sm:text-sm shadow transition">
+                        🤖 נגד בוטים
+                    </button>
+                    <button id="tab-online" class="py-2.5 rounded-xl text-slate-400 hover:text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5">
+                        🌐 עם חברים
+                    </button>
+                </div>
             </div>
 
-            <!-- PANEL 1: SOLO / QUICK BOTS -->
-            <div id="panel-solo">
-                <p class="text-xs font-bold text-slate-400 mb-2">בחר גודל קבוצות (3 חיים לכל כלי):</p>
-                <div class="grid grid-cols-3 gap-2 mb-4">
-                    <button data-size="1" class="mode-btn py-2.5 px-2 rounded-2xl border border-slate-700 bg-slate-800/60 hover:bg-slate-800 text-slate-300 font-bold text-xs sm:text-sm transition">
+            <!-- SOLO PANEL -->
+            <div id="panel-solo" class="space-y-3">
+                <div class="grid grid-cols-3 gap-2">
+                    <button data-size="1" class="mode-btn py-2.5 rounded-2xl border border-slate-700 bg-slate-800/60 text-slate-300 font-extrabold text-xs sm:text-sm transition">
                         1 נגד 1
                     </button>
-                    <button data-size="2" class="mode-btn py-2.5 px-2 rounded-2xl border border-slate-700 bg-slate-800/60 hover:bg-slate-800 text-slate-300 font-bold text-xs sm:text-sm transition">
+                    <button data-size="2" class="mode-btn py-2.5 rounded-2xl border border-slate-700 bg-slate-800/60 text-slate-300 font-extrabold text-xs sm:text-sm transition">
                         2 נגד 2
                     </button>
-                    <button data-size="3" class="mode-btn selected py-2.5 px-2 rounded-2xl border-2 border-blue-500 bg-blue-600/20 text-white font-bold text-xs sm:text-sm transition">
+                    <button data-size="3" class="mode-btn selected py-2.5 rounded-2xl border-2 border-blue-500 bg-blue-600/20 text-white font-extrabold text-xs sm:text-sm transition">
                         3 נגד 3
                     </button>
                 </div>
-
-                <button id="start-solo-btn" class="btn-glow w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-base sm:text-lg shadow-xl transition transform active:scale-95">
-                    התחל קרב! 🚀
+                <button id="start-solo-btn" class="btn-glow w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-base shadow-xl transition">
+                    התחל קרב עכשיו 🚀
                 </button>
             </div>
 
-            <!-- PANEL 2: ONLINE MULTIPLAYER WITH FRIENDS -->
-            <div id="panel-online" class="hidden text-right">
-                <div id="online-status-msg" class="text-[11px] text-center text-amber-300 mb-3 bg-slate-950/80 py-1.5 px-3 rounded-xl border border-slate-800">
-                    מתחבר לשרת המשחקים המקוון...
-                </div>
+            <!-- ONLINE MULTIPLAYER PANEL -->
+            <div id="panel-online" class="hidden space-y-3 text-right">
+                <p id="online-status-msg" class="text-[11px] text-center text-emerald-400 font-semibold">מתחבר לשרת...</p>
 
-                <!-- Create or Join Room -->
-                <div id="online-entry-view" class="space-y-3">
-                    <button id="create-room-btn" class="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-sm shadow-lg transition">
-                        ➕ צור חדר חדש והזמן חברים
+                <div id="online-entry-view" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button id="create-room-btn" class="py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs sm:text-sm shadow-lg transition">
+                        ➕ צור חדר חדש לחברים
                     </button>
-
-                    <div class="flex items-center gap-2">
-                        <input id="join-room-input" type="text" maxlength="6" placeholder="קוד חדר (למשל: AB12)"
-                            class="flex-1 bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-sm font-extrabold uppercase tracking-widest text-center text-white outline-none">
-                        <button id="join-room-btn" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 font-bold text-sm transition">
-                            הצטרף
+                    <div class="flex gap-1.5">
+                        <input id="join-room-input" type="text" maxlength="4" placeholder="קוד חדר (4 תווים)"
+                            class="flex-1 bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs font-extrabold text-center uppercase text-white outline-none">
+                        <button id="join-room-btn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs sm:text-sm">
+                            הצטרף ➔
                         </button>
                     </div>
                 </div>
 
-                <!-- Active Room Lobby -->
-                <div id="online-lobby-view" class="hidden space-y-3">
-                    <div class="bg-slate-950 border border-emerald-500/40 rounded-2xl p-3 flex items-center justify-between">
-                        <div>
-                            <span class="text-[11px] text-slate-400 block">קוד החדר לשיתוף:</span>
-                            <span id="lobby-room-code" class="text-2xl font-black tracking-widest text-emerald-400">----</span>
+                <div id="online-lobby-view" class="hidden bg-slate-950/90 border border-emerald-500/30 rounded-2xl p-3 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs text-slate-400">קוד חדר:</span>
+                            <span id="lobby-room-code" class="text-base font-black tracking-widest text-emerald-400 bg-emerald-950 px-2.5 py-0.5 rounded-lg border border-emerald-500/40">----</span>
+                            <span id="lobby-player-count" class="text-[11px] text-slate-400">1 שחקנים</span>
                         </div>
-                        <div class="flex gap-1.5">
-                            <button id="copy-room-code-btn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white border border-slate-700">
-                                📋 העתק
-                            </button>
-                            <button id="share-room-btn" class="px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-xs font-bold text-emerald-300 border border-emerald-500/40">
-                                📲 שתף
-                            </button>
+                        <div class="flex items-center gap-1.5">
+                            <button id="copy-room-code-btn" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg text-slate-200 font-bold">📋 העתק</button>
+                            <button id="share-room-btn" class="text-[11px] bg-emerald-600/30 hover:bg-emerald-600/50 px-2.5 py-1 rounded-lg text-emerald-200 font-bold">📲 שתף</button>
+                            <button id="lobby-open-music-btn" class="text-[11px] bg-purple-600/30 hover:bg-purple-600/50 px-2.5 py-1 rounded-lg text-purple-200 font-bold">🎵 שיר</button>
+                            <button id="leave-room-btn" class="text-[11px] bg-rose-600/20 hover:bg-rose-600/40 px-2.5 py-1 rounded-lg text-rose-300 font-bold">צא</button>
                         </div>
                     </div>
 
-                    <!-- Team Switcher -->
-                    <div class="grid grid-cols-2 gap-2">
-                        <button id="lobby-team-blue" class="py-2 rounded-xl bg-blue-950/70 border border-blue-500/50 text-blue-300 text-xs font-bold hover:bg-blue-900/60">
-                            🔵 הצטרף לכחולים
-                        </button>
-                        <button id="lobby-team-red" class="py-2 rounded-xl bg-red-950/70 border border-red-500/50 text-red-300 text-xs font-bold hover:bg-red-900/60">
-                            🔴 הצטרף לאדומים
-                        </button>
-                    </div>
-
-                    <!-- Connected Players List -->
-                    <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-2.5 max-h-36 overflow-y-auto">
-                        <div class="flex justify-between items-center mb-1.5 px-1">
-                            <span class="text-[11px] font-bold text-slate-400">שחקנים בחדר:</span>
-                            <span id="lobby-player-count" class="text-[11px] text-emerald-400 font-bold">1 שחקן</span>
+                    <div class="flex items-center justify-between gap-2 text-xs">
+                        <span class="text-slate-400 font-bold">בחר קבוצה:</span>
+                        <div class="flex gap-2">
+                            <button id="lobby-team-blue" class="px-3 py-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 border border-blue-500/40 text-blue-200 font-bold">כחולים 🔵</button>
+                            <button id="lobby-team-red" class="px-3 py-1 rounded-lg bg-red-600/30 hover:bg-red-600/50 border border-red-500/40 text-red-200 font-bold">אדומים 🔴</button>
                         </div>
-                        <div id="lobby-players-list" class="space-y-1.5"></div>
                     </div>
 
-                    <!-- Host Start Controls -->
-                    <div id="host-lobby-controls" class="space-y-2">
-                        <button id="lobby-open-music-btn" class="w-full py-2 rounded-xl bg-purple-600/25 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 font-bold text-xs flex items-center justify-center gap-1.5">
-                            <span>🎵</span> בחר / הוסף שיר שיתנגן לכל החדר
-                        </button>
-                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer px-1">
+                    <div id="lobby-players-list" class="space-y-1.5 max-h-28 overflow-y-auto"></div>
+
+                    <div id="host-lobby-controls" class="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+                        <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
                             <input id="lobby-fill-bots" type="checkbox" checked class="accent-emerald-500 w-4 h-4">
-                            <span>השלם מקומות פנויים עם בוטים (עד 3 נגד 3)</span>
+                            השלם מקומות עם בוטים (3v3)
                         </label>
-                        <button id="host-start-online-btn" class="btn-glow w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-blue-600 text-white font-extrabold text-sm shadow-xl">
-                            התחל משחק מקוון לכולם! 🔥
+                        <button id="host-start-online-btn" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs sm:text-sm shadow">
+                            התחל קרב לכולם 🚀
                         </button>
                     </div>
-                    <div id="guest-lobby-wait" class="hidden text-center text-xs text-amber-300 py-2 bg-slate-950 rounded-xl border border-slate-800">
-                        ⏳ ממתין למארח החדר שיתחיל את הקרב...
-                    </div>
-
-                    <button id="leave-room-btn" class="w-full py-2 rounded-xl bg-slate-800/80 text-slate-400 hover:text-white text-xs font-bold">
-                        יציאה מהחדר
-                    </button>
+                    <p id="guest-lobby-wait" class="hidden text-center text-xs text-amber-300 font-bold">ממתין למארח החדר שיתחיל את הקרב...</p>
                 </div>
             </div>
 
             <!-- Current Yaw Control Mode Quick Summary -->
             <div class="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                <span>מצב שליטה: <strong id="current-control-label" class="text-slate-200">סטיק 360° משולב</strong></span>
+                <span>מצב שליטה: <strong id="current-control-label" class="text-slate-200">סבסוב ישיר לפי הגלגלת</strong></span>
                 <button id="quick-switch-control" class="text-blue-400 hover:underline font-bold">החלף מצב ↻</button>
             </div>
         </div>
@@ -404,9 +387,9 @@
             <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 mb-3">
                 <div class="flex justify-between text-xs font-bold mb-1.5">
                     <span class="text-slate-300">מהירות סבסוב 360° (רגישות סיבוב):</span>
-                    <span id="turn-speed-val" class="text-amber-400">100%</span>
+                    <span id="turn-speed-val" class="text-amber-400">250%</span>
                 </div>
-                <input id="turn-speed-slider" type="range" min="0.5" max="2.0" step="0.1" value="1.0" class="w-full accent-amber-400">
+                <input id="turn-speed-slider" type="range" min="1.0" max="4.0" step="0.25" value="2.5" class="w-full accent-amber-400">
             </div>
 
             <!-- Reverse Steering Inversion Toggle -->
@@ -956,7 +939,7 @@
         // --- GAME SETTINGS & STATE ---
         const SETTINGS = {
             controlMode: 'unified360', // 'unified360' | 'dual' | 'yaw_buttons'
-            turnSpeedMultiplier: 1.0,
+            turnSpeedMultiplier: 2.5,
             invertReverseSteering: false,
             autoAim: false
         };
@@ -1468,11 +1451,11 @@
             if (input.keys['d'] || input.keys['arrowright']) stickX += 1;
 
             const stickMag = Math.min(1, Math.hypot(stickX, stickY));
-            const turnRate = 10.5 * SETTINGS.turnSpeedMultiplier;
+            const turnRate = 18.0 * SETTINGS.turnSpeedMultiplier;
 
             if (SETTINGS.controlMode === 'yaw_buttons') {
                 // Stick Y drives forward/reverse, dedicated buttons rotate 360°
-                const yawSpeed = 3.5 * SETTINGS.turnSpeedMultiplier;
+                const yawSpeed = 4.5 * SETTINGS.turnSpeedMultiplier;
                 let yawDir = 0;
                 if (input.yawLeftHeld || input.keys['q']) yawDir -= 1;
                 if (input.yawRightHeld || input.keys['e']) yawDir += 1;
@@ -1485,21 +1468,20 @@
                 unit.vy = Math.sin(unit.angle) * throttle * currentSpeed;
                 unit.turretAngle = unit.angle;
             } else {
-                // DIRECT 360° THUMBSTICK: Tank rotates directly toward the angle the joystick is pushed
-                if (stickMag > 0.1) {
+                // INSTANT 360° THUMBSTICK: Tank snaps/rotates rapidly directly to the joystick angle
+                if (stickMag > 0.08) {
                     const targetAngle = Math.atan2(stickY, stickX);
                     const angleDiff = normalizeAngle(targetAngle - unit.angle);
                     const maxStep = turnRate * dt;
 
-                    if (Math.abs(angleDiff) <= maxStep) {
+                    if (SETTINGS.turnSpeedMultiplier >= 2.2 || Math.abs(angleDiff) <= maxStep) {
                         unit.angle = targetAngle;
                     } else {
                         unit.angle = normalizeAngle(unit.angle + Math.sign(angleDiff) * maxStep);
                     }
 
-                    // Smoothly drive forward in the direction the tank is facing as it turns
-                    const alignment = Math.max(0.25, Math.cos(angleDiff));
-                    const drivePower = stickMag * alignment;
+                    // Move immediately along the joystick direction once pushed past deadzone
+                    const drivePower = stickMag > 0.16 ? stickMag : 0;
                     unit.throttle = drivePower;
                     unit.vx = Math.cos(unit.angle) * drivePower * unit.speed;
                     unit.vy = Math.sin(unit.angle) * drivePower * unit.speed;
@@ -2459,11 +2441,10 @@
                     [`players.${currentUser.uid}.lives`]: localUnit.lives
                 });
             } catch (e) {
-                // Silent throttle catch
+                // Ignore transient network sync errors
             }
         }
 
-        // --- START & NAVIGATION FLOW ---
         function startSoloGame() {
             sfx.init();
             STATE.mode = 'solo';
@@ -2471,10 +2452,9 @@
             STATE.particles = [];
             STATE.tracks = [];
             STATE.shockwaves = [];
+            document.getElementById('hud-room-badge').classList.add('hidden');
             buildArenaWalls();
             spawnSoloTeams(STATE.teamSize);
-
-            document.getElementById('hud-room-badge').classList.add('hidden');
             launchArenaUI();
         }
 
@@ -2485,15 +2465,49 @@
             STATE.particles = [];
             STATE.tracks = [];
             STATE.shockwaves = [];
+            const roomBadge = document.getElementById('hud-room-badge');
+            roomBadge.classList.remove('hidden');
+            document.getElementById('hud-room-code').textContent = STATE.roomCode || '----';
             buildArenaWalls();
             spawnOnlineTeams(roomData);
-
-            document.getElementById('hud-room-code').textContent = roomData.code;
-            document.getElementById('hud-room-badge').classList.remove('hidden');
             launchArenaUI();
         }
 
+        // --- FULLSCREEN & LANDSCAPE ORIENTATION HELPER ---
+        async function enterLandscapeFullscreen() {
+            try {
+                const docEl = document.documentElement;
+                if (!document.fullscreenElement) {
+                    if (docEl.requestFullscreen) {
+                        await docEl.requestFullscreen();
+                    } else if (docEl.webkitRequestFullscreen) {
+                        await docEl.webkitRequestFullscreen();
+                    }
+                }
+                if (screen.orientation && screen.orientation.lock) {
+                    await screen.orientation.lock('landscape').catch(() => {});
+                }
+                resizeCanvas();
+                showToast('מופעל מסך מלא לרוחב 📱', '⛶');
+            } catch (e) {
+                showToast('סובב את הפלאפון לרוחב לחוויית מסך מלא', '📱');
+            }
+        }
+
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                enterLandscapeFullscreen();
+            } else {
+                if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+                setTimeout(resizeCanvas, 120);
+            }
+        }
+
+        document.getElementById('main-fullscreen-btn').addEventListener('click', toggleFullscreen);
+        document.getElementById('hud-fullscreen-btn').addEventListener('click', toggleFullscreen);
+
         function launchArenaUI() {
+            enterLandscapeFullscreen();
             document.getElementById('start-screen').classList.add('hidden');
             document.getElementById('end-screen').classList.add('hidden');
             document.getElementById('settings-modal').classList.add('hidden');
