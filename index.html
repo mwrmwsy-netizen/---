@@ -844,8 +844,9 @@
                 musicEngine.applyRoomMusic(data.music);
             }
             if (data.status === 'lobby') {
+                STATE.matchEndedForRoom = false;
                 renderLobbyPlayers(data);
-            } else if (data.status === 'playing' && STATE.screen !== 'playing') {
+            } else if (data.status === 'playing' && STATE.screen === 'start' && !STATE.matchEndedForRoom) {
                 startMatchFromRoom(data);
             } else if (data.status === 'playing' && STATE.screen === 'playing') {
                 syncRemotePlayersFromRoom(data);
@@ -888,6 +889,7 @@
                         shotSeq: 0,
                         hitSeq: 0,
                         lastHitTarget: '',
+                        lastHitEventId: '',
                         ts: Date.now()
                     }
                 }
@@ -1008,6 +1010,7 @@
                     shotSeq: 0,
                     hitSeq: 0,
                     lastHitTarget: '',
+                    lastHitEventId: '',
                     ts: Date.now()
                 };
 
@@ -1356,6 +1359,8 @@
             netSyncInFlight: false,
             lastSentMoving: false,
             lastSentAngle: 0,
+            matchEndedForRoom: false,
+            processedHitEvents: new Set(),
             roomCode: null,
             isHost: false,
             roomData: null,
@@ -1568,6 +1573,8 @@
 
         function startMatchFromRoom(roomData) {
             STATE.mode = 'online';
+            STATE.matchEndedForRoom = false;
+            STATE.processedHitEvents = new Set();
             STATE.units = [];
             STATE.bullets = [];
             STATE.particles = [];
@@ -1660,15 +1667,14 @@
                 const newY = typeof pData.y === 'number' ? pData.y : unit.targetY;
                 const nowPerf = performance.now();
 
-                // Compute smooth velocity directly from consecutive snapshots if needed
                 if (unit.lastNetUpdate) {
-                    const elapsed = Math.max(0.025, Math.min(0.25, (nowPerf - unit.lastNetUpdate) / 1000));
+                    const elapsed = Math.max(0.03, Math.min(0.35, (nowPerf - unit.lastNetUpdate) / 1000));
                     const derivedVx = (newX - unit.targetX) / elapsed;
                     const derivedVy = (newY - unit.targetY) / elapsed;
                     const reportedVx = typeof pData.vx === 'number' ? pData.vx : derivedVx;
                     const reportedVy = typeof pData.vy === 'number' ? pData.vy : derivedVy;
-                    unit.vx = reportedVx * 0.7 + derivedVx * 0.3;
-                    unit.vy = reportedVy * 0.7 + derivedVy * 0.3;
+                    unit.vx = reportedVx * 0.75 + derivedVx * 0.25;
+                    unit.vy = reportedVy * 0.75 + derivedVy * 0.25;
                 } else {
                     unit.vx = pData.vx ?? 0;
                     unit.vy = pData.vy ?? 0;
@@ -1706,14 +1712,16 @@
                 }
 
                 // Apply confirmed hit reported by remote shooter against our local player
-                if (typeof pData.hitSeq === 'number' && pData.hitSeq > unit.lastRemoteHitSeq) {
-                    unit.lastRemoteHitSeq = pData.hitSeq;
+                const hitEvId = pData.lastHitEventId || '';
+                if (hitEvId && !STATE.processedHitEvents.has(hitEvId)) {
+                    STATE.processedHitEvents.add(hitEvId);
                     if (myUnit && myUnit.alive && pData.lastHitTarget === myUid) {
                         myUnit.lives = Math.max(0, myUnit.lives - 1);
-                        myUnit.invulnTimer = 0.75;
+                        myUnit.invulnTimer = 0.45;
                         spawnParticles(myUnit.x, myUnit.y, myUnit.team === 'blue' ? '#3b82f6' : '#ef4444', 18, 1.1);
                         spawnShockwave(myUnit.x, myUnit.y, '#fbbf24', 65);
                         sfx.playHit();
+                        STATE.lastNetSync = 0; // Push updated lives immediately
                         if (myUnit.lives <= 0) {
                             myUnit.alive = false;
                             spawnParticles(myUnit.x, myUnit.y, '#f97316', 34, 1.45);
@@ -1724,16 +1732,19 @@
                     }
                 }
 
-                // Sync authoritative lives of remote unit (never overwrite recent local hit)
-                if (typeof pData.lives === 'number' && unit.invulnTimer <= 0) {
-                    const wasAlive = unit.alive;
-                    unit.lives = pData.lives;
-                    unit.alive = unit.lives > 0;
-                    if (wasAlive && !unit.alive) {
-                        spawnParticles(unit.x, unit.y, '#f97316', 34, 1.45);
-                        spawnShockwave(unit.x, unit.y, '#ef4444', 120);
-                        spawnEliminationTaunt(unit.x, unit.y);
-                        sfx.playEliminate();
+                // Sync authoritative lives of remote unit (never block final kill)
+                if (typeof pData.lives === 'number') {
+                    const effectiveLives = Math.min(unit.lives, pData.lives);
+                    if (effectiveLives < unit.lives) {
+                        const wasAlive = unit.alive;
+                        unit.lives = effectiveLives;
+                        unit.alive = unit.lives > 0;
+                        if (wasAlive && !unit.alive) {
+                            spawnParticles(unit.x, unit.y, '#f97316', 34, 1.45);
+                            spawnShockwave(unit.x, unit.y, '#ef4444', 120);
+                            spawnEliminationTaunt(unit.x, unit.y);
+                            sfx.playEliminate();
+                        }
                     }
                 }
             }
@@ -1745,30 +1756,34 @@
             if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
             const timeSincePacket = (performance.now() - (unit.lastNetUpdate || performance.now())) / 1000;
-            // Extrapolate gently only within a short 110ms window so it never overshoots and snaps back
-            const extrapDt = timeSincePacket < 0.11 ? dt : 0;
-            const vx = timeSincePacket < 0.18 ? (unit.vx || 0) : 0;
-            const vy = timeSincePacket < 0.18 ? (unit.vy || 0) : 0;
+            // Keep driving smoothly at full velocity between Firestore packets (up to 380ms)
+            const activeVel = timeSincePacket < 0.38;
+            const vx = activeVel ? (unit.vx || 0) : 0;
+            const vy = activeVel ? (unit.vy || 0) : 0;
 
-            if (extrapDt > 0 && Math.hypot(vx, vy) > 2) {
-                unit.targetX = Math.max(unit.radius + 24, Math.min(WORLD.width - unit.radius - 24, unit.targetX + vx * extrapDt));
-                unit.targetY = Math.max(unit.radius + 24, Math.min(WORLD.height - unit.radius - 24, unit.targetY + vy * extrapDt));
+            if (activeVel && Math.hypot(vx, vy) > 2) {
+                unit.targetX = Math.max(unit.radius + 24, Math.min(WORLD.width - unit.radius - 24, unit.targetX + vx * dt));
+                unit.targetY = Math.max(unit.radius + 24, Math.min(WORLD.height - unit.radius - 24, unit.targetY + vy * dt));
             }
 
             const prevX = unit.x;
             const prevY = unit.y;
 
-            // Smooth exponential interpolation (critically damped, zero jitter/snapping)
+            // Smooth velocity + position tracking so remote tank moves at exact same speed without stops
             const errX = unit.targetX - unit.x;
             const errY = unit.targetY - unit.y;
             const dist = Math.hypot(errX, errY);
 
-            if (dist > 320) {
+            if (dist > 360) {
                 unit.x = unit.targetX;
                 unit.y = unit.targetY;
-            } else if (dist > 0.15) {
-                const blend = 1 - Math.exp(-15 * dt);
-                moveWithCollisions(unit, errX * blend, errY * blend);
+            } else {
+                const trackRate = 1 - Math.exp(-16 * dt);
+                const stepX = vx * dt + (errX - vx * dt) * trackRate;
+                const stepY = vy * dt + (errY - vy * dt) * trackRate;
+                if (Math.hypot(stepX, stepY) > 0.05) {
+                    moveWithCollisions(unit, stepX, stepY);
+                }
             }
 
             const movedDist = Math.hypot(unit.x - prevX, unit.y - prevY);
@@ -1788,7 +1803,7 @@
             }
 
             // Smooth angular interpolation
-            const rotFactor = 1 - Math.exp(-18 * dt);
+            const rotFactor = 1 - Math.exp(-20 * dt);
             const angleDiff = normalizeAngle(unit.targetAngle - unit.angle);
             unit.angle = normalizeAngle(unit.angle + angleDiff * rotFactor);
 
@@ -2127,7 +2142,7 @@
 
                         if (target.invulnTimer <= 0) {
                             target.lives = Math.max(0, target.lives - 1);
-                            target.invulnTimer = 0.85;
+                            target.invulnTimer = 0.55;
                             spawnParticles(b.x, b.y, target.team === 'blue' ? '#3b82f6' : '#ef4444', 18, 1.1);
                             spawnShockwave(b.x, b.y, '#fbbf24', 65);
                             sfx.playHit();
@@ -2136,7 +2151,13 @@
                             if (attacker && attacker.isLocalPlayer && target.isRemote) {
                                 attacker.hitSeq = (attacker.hitSeq || 0) + 1;
                                 attacker.lastHitTarget = target.uid;
+                                attacker.lastHitEventId = `${attacker.uid}_${attacker.hitSeq}_${Date.now()}`;
                                 STATE.lastNetSync = 0; // Force immediate cloud sync
+                                if (cloudReady && db && STATE.roomCode) {
+                                    updateDoc(getRoomDocRef(STATE.roomCode), {
+                                        [`players.${target.uid}.lives`]: target.lives
+                                    }).catch(() => {});
+                                }
                             }
 
                             if (target.lives <= 0) {
@@ -2628,6 +2649,10 @@
 
         function showVictoryScreen(winningTeam) {
             STATE.screen = 'end';
+            STATE.matchEndedForRoom = true;
+            if (STATE.mode === 'online' && STATE.roomCode && cloudReady && db) {
+                updateDoc(getRoomDocRef(STATE.roomCode), { status: 'finished' }).catch(() => {});
+            }
             sfx.playVictory();
             document.getElementById('controls-layer').classList.add('hidden');
             document.getElementById('hud-dropdown-column').classList.add('hidden');
@@ -2729,7 +2754,7 @@
             const isMoving = Math.hypot(localUnit.vx || 0, localUnit.vy || 0) > 5;
             const angleChanged = Math.abs(normalizeAngle(localUnit.angle - STATE.lastSentAngle)) > 0.14;
             const stateTransition = (isMoving !== STATE.lastSentMoving) || angleChanged;
-            const minInterval = stateTransition ? 16 : 28;
+            const minInterval = stateTransition ? 16 : 32;
 
             if (now - STATE.lastNetSync < minInterval) return;
 
@@ -2753,6 +2778,7 @@
                         [`players.${uid}.shotSeq`]: localUnit.shotSeq || 0,
                         [`players.${uid}.hitSeq`]: localUnit.hitSeq || 0,
                         [`players.${uid}.lastHitTarget`]: localUnit.lastHitTarget || '',
+                        [`players.${uid}.lastHitEventId`]: localUnit.lastHitEventId || '',
                         [`players.${uid}.ts`]: sendTs
                     });
                 } catch (e) {
@@ -2771,6 +2797,7 @@
                     shotSeq: localUnit.shotSeq || 0,
                     hitSeq: localUnit.hitSeq || 0,
                     lastHitTarget: localUnit.lastHitTarget || '',
+                    lastHitEventId: localUnit.lastHitEventId || '',
                     ts: sendTs
                 });
                 saveLocalRoom(STATE.roomCode, STATE.roomData);
@@ -3201,20 +3228,20 @@
             updateSoundButtonsUI();
         });
 
-        // Return to Menu & Rematch
-        function returnToMainMenu() {
-            STATE.screen = 'start';
-            document.getElementById('hud').classList.add('hidden');
-            document.getElementById('hud-dropdown-column').classList.add('hidden');
-            document.getElementById('controls-layer').classList.add('hidden');
-            document.getElementById('end-screen').classList.add('hidden');
-            document.getElementById('start-screen').classList.remove('hidden');
-        }
-
-        document.getElementById('menu-btn').addEventListener('click', returnToMainMenu);
-        document.getElementById('back-menu-btn').addEventListener('click', returnToMainMenu);
-        document.getElementById('restart-btn').addEventListener('click', () => {
-            if (STATE.mode === 'online' && STATE.roomData) {
+        document.getElementById('restart-btn').addEventListener('click', async () => {
+            if (STATE.mode === 'online' && STATE.roomData && STATE.roomCode) {
+                STATE.matchEndedForRoom = false;
+                if (cloudReady && db) {
+                    const resetPlayers = {};
+                    Object.keys(STATE.roomData.players || {}).forEach(pid => {
+                        resetPlayers[`players.${pid}.lives`] = 3;
+                        resetPlayers[`players.${pid}.lastHitEventId`] = '';
+                    });
+                    await updateDoc(getRoomDocRef(STATE.roomCode), {
+                        status: 'playing',
+                        ...resetPlayers
+                    }).catch(() => {});
+                }
                 startMatchFromRoom(STATE.roomData);
             } else {
                 startSoloGame();
