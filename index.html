@@ -704,7 +704,7 @@
         }
 
         // --- LIVE APP UPDATE NOTIFIER ("עדכן עכשיו") ---
-        const APP_VERSION = 'v3.1-mormusai-online-fix';
+        const APP_VERSION = 'v3.2-mormusai-ultra-smooth';
         function initLiveUpdateWatcher() {
             if (!db) return;
             try {
@@ -1351,6 +1351,9 @@
             camera: { x: 0, y: 0, zoom: 0.75 },
             lastTime: 0,
             lastNetSync: 0,
+            netSyncInFlight: false,
+            lastSentMoving: false,
+            lastSentAngle: 0,
             roomCode: null,
             isHost: false,
             roomData: null,
@@ -1651,13 +1654,14 @@
                 const unit = STATE.units.find(u => u.uid === uid);
                 if (!unit) continue;
 
-                // Smooth interpolation target + velocity prediction
+                // Update authoritative target state & velocity vector
                 unit.targetX = pData.x ?? unit.targetX;
                 unit.targetY = pData.y ?? unit.targetY;
                 unit.vx = pData.vx ?? 0;
                 unit.vy = pData.vy ?? 0;
                 unit.targetAngle = pData.angle ?? unit.targetAngle;
                 unit.targetTurretAngle = pData.turretAngle ?? unit.targetTurretAngle;
+                unit.lastNetUpdate = performance.now();
 
                 // Spawn visual bullet when remote player fires
                 if (typeof pData.shotSeq === 'number' && pData.shotSeq > unit.lastRemoteShotSeq) {
@@ -1721,42 +1725,58 @@
             if (unit.recoilOffset > 0) unit.recoilOffset = Math.max(0, unit.recoilOffset - dt * 36);
             if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
-            // Advance predicted position slightly using velocity
-            unit.targetX += (unit.vx || 0) * dt * 0.55;
-            unit.targetY += (unit.vy || 0) * dt * 0.55;
+            const timeSincePacket = (performance.now() - (unit.lastNetUpdate || performance.now())) / 1000;
+            const activeVel = timeSincePacket < 0.35;
+            const vx = activeVel ? (unit.vx || 0) : 0;
+            const vy = activeVel ? (unit.vy || 0) : 0;
 
-            const dx = unit.targetX - unit.x;
-            const dy = unit.targetY - unit.y;
-            const dist = Math.hypot(dx, dy);
+            // 1. Advance target anchor continuously along reported velocity
+            if (Math.hypot(vx, vy) > 1) {
+                unit.targetX = Math.max(unit.radius + 24, Math.min(WORLD.width - unit.radius - 24, unit.targetX + vx * dt));
+                unit.targetY = Math.max(unit.radius + 24, Math.min(WORLD.height - unit.radius - 24, unit.targetY + vy * dt));
+            }
 
-            if (dist > 260) {
+            const prevX = unit.x;
+            const prevY = unit.y;
+
+            // 2. Drive rendered unit smoothly with velocity + spring correction & wall collisions
+            const errX = unit.targetX - unit.x;
+            const errY = unit.targetY - unit.y;
+            const dist = Math.hypot(errX, errY);
+
+            if (dist > 300) {
                 unit.x = unit.targetX;
                 unit.y = unit.targetY;
             } else {
-                const smooth = Math.min(1, dt * 15);
-                unit.x += dx * smooth;
-                unit.y += dy * smooth;
-                if (dist > 1.5) {
-                    unit.trackPhase += dist * smooth * 0.14;
-                    unit.treadDropAccum += dist * smooth;
-                    if (unit.treadDropAccum >= 28) {
-                        unit.treadDropAccum = 0;
-                        STATE.treadMarks.push({
-                            x: unit.x,
-                            y: unit.y,
-                            angle: unit.angle,
-                            life: 5.0,
-                            maxLife: 5.0
-                        });
-                    }
+                const springRate = Math.hypot(vx, vy) > 5 ? 11 : 16;
+                const moveX = (vx + errX * springRate) * dt;
+                const moveY = (vy + errY * springRate) * dt;
+                moveWithCollisions(unit, moveX, moveY);
+            }
+
+            const movedDist = Math.hypot(unit.x - prevX, unit.y - prevY);
+            if (movedDist > 0.35) {
+                unit.trackPhase += movedDist * 0.14;
+                unit.treadDropAccum += movedDist;
+                if (unit.treadDropAccum >= 26) {
+                    unit.treadDropAccum = 0;
+                    STATE.treadMarks.push({
+                        x: unit.x,
+                        y: unit.y,
+                        angle: unit.angle,
+                        life: 5.0,
+                        maxLife: 5.0
+                    });
                 }
             }
 
+            // 3. Smooth frame-rate independent angular interpolation
+            const rotFactor = 1 - Math.exp(-18 * dt);
             const angleDiff = normalizeAngle(unit.targetAngle - unit.angle);
-            unit.angle = normalizeAngle(unit.angle + angleDiff * Math.min(1, dt * 16));
+            unit.angle = normalizeAngle(unit.angle + angleDiff * rotFactor);
 
             const turretDiff = normalizeAngle(unit.targetTurretAngle - unit.turretAngle);
-            unit.turretAngle = normalizeAngle(unit.turretAngle + turretDiff * Math.min(1, dt * 18));
+            unit.turretAngle = normalizeAngle(unit.turretAngle + turretDiff * rotFactor);
         }
 
         // --- COMBAT, PARTICLES & FLOATING TAUNTS ---
@@ -2676,14 +2696,25 @@
 
         async function syncLocalPlayerToFirestore(now) {
             if (STATE.mode !== 'online' || !STATE.roomCode) return;
-            if (now - STATE.lastNetSync < 65) return;
-            STATE.lastNetSync = now;
+            if (STATE.netSyncInFlight) return;
 
             const localUnit = STATE.units.find(u => u.isLocalPlayer);
             if (!localUnit) return;
+
+            const isMoving = Math.hypot(localUnit.vx || 0, localUnit.vy || 0) > 5;
+            const angleChanged = Math.abs(normalizeAngle(localUnit.angle - STATE.lastSentAngle)) > 0.18;
+            const stateTransition = (isMoving !== STATE.lastSentMoving) || angleChanged;
+            const minInterval = stateTransition ? 25 : 48;
+
+            if (now - STATE.lastNetSync < minInterval) return;
+
+            STATE.lastNetSync = now;
+            STATE.lastSentMoving = isMoving;
+            STATE.lastSentAngle = localUnit.angle;
             const uid = getActiveUid();
 
             if (cloudReady && db) {
+                STATE.netSyncInFlight = true;
                 try {
                     await updateDoc(getRoomDocRef(STATE.roomCode), {
                         [`players.${uid}.x`]: Math.round(localUnit.x),
@@ -2697,7 +2728,10 @@
                         [`players.${uid}.hitSeq`]: localUnit.hitSeq || 0,
                         [`players.${uid}.lastHitTarget`]: localUnit.lastHitTarget || ''
                     });
-                } catch (e) {}
+                } catch (e) {
+                } finally {
+                    STATE.netSyncInFlight = false;
+                }
             } else if (STATE.roomData && STATE.roomData.players && STATE.roomData.players[uid]) {
                 Object.assign(STATE.roomData.players[uid], {
                     x: Math.round(localUnit.x),
