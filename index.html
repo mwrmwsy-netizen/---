@@ -172,16 +172,16 @@
 
     <!-- Dynamic Touch Controls Layer -->
     <div id="controls-layer" class="hidden">
-        <!-- Left Joystick with 360° Crosshair Guides -->
+        <!-- Left Joystick: Direct 360° Thumbstick Steering -->
         <div id="joystick-left" class="joystick-zone">
-            <span class="absolute top-1.5 text-[9px] font-extrabold text-emerald-300/80 pointer-events-none">▲ קדימה</span>
-            <span class="absolute bottom-1.5 text-[9px] font-extrabold text-rose-300/80 pointer-events-none">▼ אחורה</span>
-            <span class="absolute left-2 text-[11px] font-extrabold text-amber-300/80 pointer-events-none">↺</span>
-            <span class="absolute right-2 text-[11px] font-extrabold text-amber-300/80 pointer-events-none">↻</span>
+            <span class="absolute top-1.5 text-[10px] font-extrabold text-amber-300/80 pointer-events-none">▲</span>
+            <span class="absolute bottom-1.5 text-[10px] font-extrabold text-amber-300/80 pointer-events-none">▼</span>
+            <span class="absolute left-2 text-[10px] font-extrabold text-amber-300/80 pointer-events-none">◀</span>
+            <span class="absolute right-2 text-[10px] font-extrabold text-amber-300/80 pointer-events-none">▶</span>
             <div id="knob-left" class="joystick-knob"></div>
         </div>
 
-        <!-- MODE A (DEFAULT): Unified 360° Drive/Yaw Left Stick + Large Fire Button on Right -->
+        <!-- MODE A (DEFAULT): Direct 360° Thumbstick Steering + Large Fire Button on Right -->
         <div id="ctrl-unified-right" class="fixed bottom-6 right-6 z-20 flex flex-col items-center gap-2.5">
             <button id="btn-unified-reload" class="tactical-btn w-12 h-12 rounded-full flex items-center justify-center text-sky-300 text-base font-extrabold" title="טעינת תחמושת">
                 🔄
@@ -385,8 +385,8 @@
                 <label class="block text-xs font-bold text-slate-400">בחר שיטת היגוי וסבסוב:</label>
 
                 <button data-control="unified360" class="ctrl-opt-btn w-full p-3 rounded-2xl border-2 border-blue-500 bg-blue-600/20 text-right transition">
-                    <div class="font-extrabold text-sm text-white">🧭 סטיק 360° משולב (ברירת מחדל)</div>
-                    <div class="text-[11px] text-slate-300 mt-0.5">אותו ג'ויסטיק שמאלי שולט בסבסוב 360° מלא (שמאלה/ימינה) ובנסיעה קדימה ואחורה (רוורס), עם כפתור ירי בימין.</div>
+                    <div class="font-extrabold text-sm text-white">🧭 סבסוב ישיר לפי כיוון הגלגלת (ברירת מחדל)</div>
+                    <div class="text-[11px] text-slate-300 mt-0.5">לאן שתזיז את הגלגלת (למעלה, למטה, ימינה, שמאלה או באלכסון) — הטנק מסתובב 360° ונוסע לאותו כיוון!</div>
                 </button>
 
                 <button data-control="dual" class="ctrl-opt-btn w-full p-3 rounded-2xl border border-slate-700 bg-slate-800/60 text-right transition">
@@ -1301,20 +1301,26 @@
             document.getElementById('ctrl-yaw-right').classList.toggle('hidden', SETTINGS.controlMode !== 'yaw_buttons');
 
             const labels = {
-                unified360: 'סטיק 360° משולב',
+                unified360: 'סבסוב ישיר לפי הגלגלת',
                 dual: 'ג\'ויסטיק כפול 360°',
                 yaw_buttons: 'סטיק נסיעה + כפתורי סבסוב'
             };
             document.getElementById('current-control-label').textContent = labels[SETTINGS.controlMode];
         }
 
-        // --- COLLISION & PHYSICS ---
-        function circleRectCollision(cx, cy, r, rect) {
+        // --- MATH, COLLISIONS, RELOAD & COMBAT HELPERS ---
+        function normalizeAngle(a) {
+            while (a > Math.PI) a -= Math.PI * 2;
+            while (a < -Math.PI) a += Math.PI * 2;
+            return a;
+        }
+
+        function circleRectCollision(cx, cy, radius, rect) {
             const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
             const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
             const dx = cx - closestX;
             const dy = cy - closestY;
-            return (dx * dx + dy * dy) < (r * r);
+            return (dx * dx + dy * dy) < (radius * radius);
         }
 
         function moveWithCollisions(unit, dx, dy) {
@@ -1325,6 +1331,8 @@
                     break;
                 }
             }
+            unit.x = Math.max(unit.radius + 28, Math.min(WORLD.width - unit.radius - 28, unit.x));
+
             unit.y += dy;
             for (const wall of STATE.walls) {
                 if (circleRectCollision(unit.x, unit.y, unit.radius, wall)) {
@@ -1332,13 +1340,14 @@
                     break;
                 }
             }
+            unit.y = Math.max(unit.radius + 28, Math.min(WORLD.height - unit.radius - 28, unit.y));
         }
 
         function getNearestEnemy(unit) {
             let nearest = null;
             let minDist = Infinity;
             for (const other of STATE.units) {
-                if (other.team !== unit.team && other.lives > 0) {
+                if (other.lives > 0 && other.team !== unit.team) {
                     const d = Math.hypot(other.x - unit.x, other.y - unit.y);
                     if (d < minDist) {
                         minDist = d;
@@ -1349,14 +1358,6 @@
             return { enemy: nearest, dist: minDist };
         }
 
-        function normalizeAngle(rad) {
-            let a = rad % (Math.PI * 2);
-            if (a > Math.PI) a -= Math.PI * 2;
-            if (a < -Math.PI) a += Math.PI * 2;
-            return a;
-        }
-
-        // --- PROPORTIONAL RELOAD HELPERS ---
         function startUnitReload(unit) {
             if (unit.isReloading || unit.ammo >= unit.maxAmmo) return;
             const missingRounds = unit.maxAmmo - unit.ammo;
@@ -1378,100 +1379,100 @@
             }
         }
 
-        function fireBullet(shooter, overrideAngle = null) {
-            if (shooter.lives <= 0) return;
-
-            if (shooter.isReloading) {
-                if (shooter.isLocalPlayer && shooter.fireCooldown <= 0) {
-                    sfx.playEmptyClick();
-                    shooter.fireCooldown = 0.25;
-                }
-                return;
-            }
-
-            if (shooter.ammo <= 0) {
-                startUnitReload(shooter);
-                return;
-            }
-
-            if (shooter.fireCooldown > 0) return;
-
-            const fireAngle = overrideAngle !== null ? overrideAngle : shooter.turretAngle;
-            const barrelLength = shooter.radius + 14;
-            const bx = shooter.x + Math.cos(fireAngle) * barrelLength;
-            const by = shooter.y + Math.sin(fireAngle) * barrelLength;
-            const bulletSpeed = 590;
-
-            STATE.bullets.push({
-                x: bx,
-                y: by,
-                vx: Math.cos(fireAngle) * bulletSpeed,
-                vy: Math.sin(fireAngle) * bulletSpeed,
-                team: shooter.team,
-                ownerId: shooter.id,
-                life: 1.75
-            });
-
-            shooter.ammo = Math.max(0, shooter.ammo - 1);
-            shooter.fireCooldown = shooter.isLocalPlayer ? 0.25 : 0.45;
-            shooter.recoilOffset = 6.5;
-            shooter.muzzleFlash = 0.08;
-            shooter.stats.shots += 1;
-
-            if (shooter.ammo === 0) {
-                startUnitReload(shooter);
-            }
-
-            spawnParticles(bx, by, shooter.team === 'blue' ? '#60a5fa' : '#f87171', 7, 130);
-            if (shooter.isLocalPlayer) sfx.playShoot();
-        }
-
-        function spawnShockwave(x, y, color, maxRadius = 65) {
-            STATE.shockwaves.push({
-                x,
-                y,
-                radius: 8,
-                maxRadius,
-                color,
-                life: 0.35,
-                maxLife: 0.35
-            });
-        }
-
-        function spawnParticles(x, y, color, count, maxSpeed = 160) {
+        function spawnParticles(x, y, color, count = 12, speed = 160) {
             for (let i = 0; i < count; i++) {
                 const ang = Math.random() * Math.PI * 2;
-                const spd = 25 + Math.random() * maxSpeed;
+                const spd = 25 + Math.random() * speed;
+                const life = 0.25 + Math.random() * 0.35;
                 STATE.particles.push({
-                    x, y,
+                    x,
+                    y,
                     vx: Math.cos(ang) * spd,
                     vy: Math.sin(ang) * spd,
                     color,
                     size: 2.5 + Math.random() * 3.5,
-                    life: 0.26 + Math.random() * 0.28,
-                    maxLife: 0.54
+                    life,
+                    maxLife: life
                 });
             }
         }
 
-        // --- PLAYER UPDATE (360° UNIFIED STICK: FORWARD/REVERSE + FULL 360° YAW) ---
+        function spawnShockwave(x, y, color, maxRadius = 60) {
+            STATE.shockwaves.push({
+                x,
+                y,
+                color,
+                radius: 8,
+                maxRadius,
+                life: 0.32,
+                maxLife: 0.32
+            });
+        }
+
+        function fireBullet(unit, overrideAngle = null) {
+            if (unit.fireCooldown > 0) return;
+
+            if (unit.isReloading) {
+                if (unit.isLocalPlayer) {
+                    sfx.playEmptyClick();
+                    unit.fireCooldown = 0.22;
+                }
+                return;
+            }
+
+            if (unit.ammo <= 0) {
+                startUnitReload(unit);
+                unit.fireCooldown = 0.25;
+                return;
+            }
+
+            const fireAngle = overrideAngle !== null ? overrideAngle : unit.turretAngle;
+            const muzzleDist = unit.radius + 14;
+            const bx = unit.x + Math.cos(fireAngle) * muzzleDist;
+            const by = unit.y + Math.sin(fireAngle) * muzzleDist;
+            const bulletSpeed = 660;
+
+            STATE.bullets.push({
+                ownerId: unit.id,
+                team: unit.team,
+                x: bx,
+                y: by,
+                vx: Math.cos(fireAngle) * bulletSpeed,
+                vy: Math.sin(fireAngle) * bulletSpeed,
+                life: 1.45
+            });
+
+            unit.ammo -= 1;
+            unit.fireCooldown = unit.isLocalPlayer ? 0.26 : 0.48;
+            unit.recoilOffset = 7.5;
+            unit.muzzleFlash = 0.075;
+            unit.stats.shots += 1;
+
+            spawnParticles(bx, by, '#fef08a', 4, 95);
+            if (unit.isLocalPlayer) sfx.playShoot();
+
+            if (unit.ammo <= 0) {
+                startUnitReload(unit);
+            }
+        }
+
+        // --- PLAYER UPDATE (DIRECT 360° THUMBSTICK STEERING) ---
         function updatePlayer(unit, dt) {
             let stickX = input.moveX;
             let stickY = input.moveY;
 
-            // Keyboard support: W/S or Up/Down for Forward/Reverse, A/D or Left/Right for 360° Yaw
+            // Keyboard support: WASD or Arrow keys
             if (input.keys['w'] || input.keys['arrowup']) stickY -= 1;
             if (input.keys['s'] || input.keys['arrowdown']) stickY += 1;
             if (input.keys['a'] || input.keys['arrowleft']) stickX -= 1;
             if (input.keys['d'] || input.keys['arrowright']) stickX += 1;
 
-            stickX = Math.max(-1, Math.min(1, stickX));
-            stickY = Math.max(-1, Math.min(1, stickY));
-
-            const yawSpeed = 3.5 * SETTINGS.turnSpeedMultiplier;
+            const stickMag = Math.min(1, Math.hypot(stickX, stickY));
+            const turnRate = 10.5 * SETTINGS.turnSpeedMultiplier;
 
             if (SETTINGS.controlMode === 'yaw_buttons') {
                 // Stick Y drives forward/reverse, dedicated buttons rotate 360°
+                const yawSpeed = 3.5 * SETTINGS.turnSpeedMultiplier;
                 let yawDir = 0;
                 if (input.yawLeftHeld || input.keys['q']) yawDir -= 1;
                 if (input.yawRightHeld || input.keys['e']) yawDir += 1;
@@ -1484,22 +1485,29 @@
                 unit.vy = Math.sin(unit.angle) * throttle * currentSpeed;
                 unit.turretAngle = unit.angle;
             } else {
-                // UNIFIED 360° STICK (and Dual Stick):
-                // Stick X = continuous 360° yaw rotation (supports full 360° in-place pivot when stickY ≈ 0)
-                // Stick Y = forward (up, stickY < 0) and reverse (down, stickY > 0) along vehicle heading
-                const throttle = Math.abs(stickY) > 0.08 ? -stickY : 0;
-                let yawInput = Math.abs(stickX) > 0.08 ? stickX : 0;
+                // DIRECT 360° THUMBSTICK: Tank rotates directly toward the angle the joystick is pushed
+                if (stickMag > 0.1) {
+                    const targetAngle = Math.atan2(stickY, stickX);
+                    const angleDiff = normalizeAngle(targetAngle - unit.angle);
+                    const maxStep = turnRate * dt;
 
-                if (SETTINGS.invertReverseSteering && throttle < -0.1) {
-                    yawInput = -yawInput;
+                    if (Math.abs(angleDiff) <= maxStep) {
+                        unit.angle = targetAngle;
+                    } else {
+                        unit.angle = normalizeAngle(unit.angle + Math.sign(angleDiff) * maxStep);
+                    }
+
+                    // Smoothly drive forward in the direction the tank is facing as it turns
+                    const alignment = Math.max(0.25, Math.cos(angleDiff));
+                    const drivePower = stickMag * alignment;
+                    unit.throttle = drivePower;
+                    unit.vx = Math.cos(unit.angle) * drivePower * unit.speed;
+                    unit.vy = Math.sin(unit.angle) * drivePower * unit.speed;
+                } else {
+                    unit.throttle = 0;
+                    unit.vx = 0;
+                    unit.vy = 0;
                 }
-
-                unit.angle = normalizeAngle(unit.angle + yawInput * yawSpeed * dt);
-                unit.throttle = throttle;
-
-                const currentSpeed = throttle >= 0 ? unit.speed : unit.speed * 0.74;
-                unit.vx = Math.cos(unit.angle) * throttle * currentSpeed;
-                unit.vy = Math.sin(unit.angle) * throttle * currentSpeed;
 
                 if (SETTINGS.controlMode === 'dual' && input.aiming) {
                     unit.turretAngle = Math.atan2(input.aimY, input.aimX);
@@ -1515,9 +1523,9 @@
                 moveWithCollisions(unit, unit.vx * dt, unit.vy * dt);
             }
 
-            // Optional Gentle Auto-Aim Assist (only when not manually rotating 360°)
-            const isManuallyRotating = Math.abs(stickX) > 0.1 || input.yawLeftHeld || input.yawRightHeld;
-            if (SETTINGS.autoAim && !isManuallyRotating && !(SETTINGS.controlMode === 'dual' && input.aiming)) {
+            // Optional Gentle Auto-Aim Assist (only when stick is released)
+            const isManuallySteering = stickMag > 0.12 || input.yawLeftHeld || input.yawRightHeld;
+            if (SETTINGS.autoAim && !isManuallySteering && !(SETTINGS.controlMode === 'dual' && input.aiming)) {
                 const { enemy, dist } = getNearestEnemy(unit);
                 if (enemy && dist < 560) {
                     const targetAng = Math.atan2(enemy.y - unit.y, enemy.x - unit.x);
