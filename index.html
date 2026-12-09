@@ -862,6 +862,7 @@
                 createBtn.textContent = 'פותח חדר... ⚡';
             }
 
+            let isAuthed = await ensureCloudAuth();
             const uid = getActiveUid();
             const code = generateRoomCode();
             const initialRoom = {
@@ -879,9 +880,14 @@
                         ready: true,
                         x: 240,
                         y: 650,
+                        vx: 0,
+                        vy: 0,
                         angle: 0,
                         turretAngle: 0,
-                        lives: 3
+                        lives: 3,
+                        shotSeq: 0,
+                        hitSeq: 0,
+                        lastHitTarget: ''
                     }
                 }
             };
@@ -892,9 +898,9 @@
             saveLocalRoom(code, initialRoom);
 
             let syncedCloud = false;
+            let cloudErrorCode = '';
             try {
-                const isAuthed = await ensureCloudAuth();
-                if (isAuthed && db && currentUser) {
+                if (db) {
                     await Promise.race([
                         setDoc(getRoomDocRef(code), initialRoom),
                         new Promise((_, reject) => setTimeout(() => reject(new Error('write_timeout')), 6000))
@@ -904,7 +910,8 @@
             } catch (err) {
                 console.warn('Cloud room write error:', err);
                 syncedCloud = false;
-                if ((err?.code || '').includes('permission-denied')) {
+                cloudErrorCode = err?.code || err?.message || '';
+                if (cloudErrorCode.includes('permission-denied')) {
                     showToast('חסימת הרשאות ב-Firestore Rules! בדוק ב-Firebase', '❌');
                 }
             }
@@ -918,9 +925,12 @@
             }
 
             if (statusEl) {
-                statusEl.textContent = syncedCloud
-                    ? `חדר ${code} פעיל בענן ✅ — שתף קוד לחברים!`
-                    : `חדר ${code} נפתח מקומית ⚠️ (הענן לא הגיב - חברים מרחוק לא יראו אותו)`;
+                if (syncedCloud) {
+                    statusEl.textContent = `חדר ${code} פעיל בענן ✅ — שתף קוד לחברים!`;
+                } else {
+                    const reason = cloudErrorCode ? ` (${cloudErrorCode})` : '';
+                    statusEl.textContent = `חדר ${code} נפתח מקומית ⚠️ הוסף את ${window.location.hostname} ל-Firebase${reason}`;
+                }
             }
 
             document.getElementById('online-entry-view').classList.add('hidden');
@@ -946,17 +956,15 @@
             if (statusEl) statusEl.textContent = `מחפש חדר ${code} בענן... ⏳`;
 
             const playerName = (document.getElementById('player-name-input').value || 'לוחם').trim();
-            const uid = getActiveUid();
 
             try {
-                // Check local same-browser tab fallback first
                 const localFound = loadLocalRoom(code);
-                const isAuthed = await ensureCloudAuth();
+                await ensureCloudAuth();
 
                 let roomData = null;
                 let fromCloud = false;
 
-                if (isAuthed && db && currentUser) {
+                if (db) {
                     const snap = await Promise.race([
                         getDoc(getRoomDocRef(code)),
                         new Promise((_, reject) => setTimeout(() => reject(new Error('read_timeout')), 6000))
@@ -973,13 +981,8 @@
                 }
 
                 if (!roomData) {
-                    if (!isAuthed) {
-                        if (statusEl) statusEl.textContent = '❌ לא הצלחנו להתחבר לענן Firebase — ודא ש-Anonymous פעיל';
-                        showToast('אין חיבור לענן Firebase (בדוק Anonymous Auth)', '❌');
-                    } else {
-                        if (statusEl) statusEl.textContent = `❌ חדר ${code} לא נמצא — ודא שהקוד נכון ושהמארח מחובר לענן`;
-                        showToast(`חדר ${code} לא נמצא!`, '❌');
-                    }
+                    if (statusEl) statusEl.textContent = `❌ חדר ${code} לא נמצא — ודא שהקוד נכון ושהמארח מחובר לענן`;
+                    showToast(`חדר ${code} לא נמצא!`, '❌');
                     return;
                 }
 
@@ -996,18 +999,25 @@
                     ready: true,
                     x: assignedTeam === 'blue' ? 240 : 1760,
                     y: 650,
+                    vx: 0,
+                    vy: 0,
                     angle: assignedTeam === 'blue' ? 0 : Math.PI,
                     turretAngle: assignedTeam === 'blue' ? 0 : Math.PI,
-                    lives: 3
+                    lives: 3,
+                    shotSeq: 0,
+                    hitSeq: 0,
+                    lastHitTarget: ''
                 };
 
                 roomData.players = roomData.players || {};
                 roomData.players[realUid] = playerObj;
 
                 if (fromCloud) {
-                    await updateDoc(getRoomDocRef(code), {
-                        [`players.${realUid}`]: playerObj
-                    });
+                    await setDoc(getRoomDocRef(code), {
+                        players: {
+                            [realUid]: playerObj
+                        }
+                    }, { merge: true });
                     cloudReady = true;
                 } else {
                     saveLocalRoom(code, roomData);
@@ -1030,13 +1040,13 @@
                 }
             } catch (err) {
                 console.error('Join room error:', err);
-                const errCode = err?.code || '';
+                const errCode = err?.code || err?.message || 'unknown';
                 if (errCode.includes('permission-denied')) {
                     if (statusEl) statusEl.textContent = '❌ חסימת הרשאות ב-Firestore! בדוק Rules ב-Firebase';
                     showToast('חסימת הרשאות ב-Firestore Rules', '❌');
                 } else {
-                    if (statusEl) statusEl.textContent = '❌ שגיאה בהצטרפות לחדר — נסה שוב';
-                    showToast('שגיאה בהצטרפות לחדר', '❌');
+                    if (statusEl) statusEl.textContent = `❌ שגיאה בהצטרפות לחדר (${errCode}) — נסה שוב`;
+                    showToast(`שגיאה בהצטרפות: ${errCode}`, '❌');
                 }
             } finally {
                 if (joinBtn) {
@@ -1463,6 +1473,17 @@
                 isPlayer: !!isPlayer,
                 isLocalPlayer: !!isPlayer && !isRemote,
                 isRemote: !!isRemote,
+                targetX: x,
+                targetY: y,
+                vx: 0,
+                vy: 0,
+                targetAngle: angle || 0,
+                targetTurretAngle: angle || 0,
+                lastRemoteShotSeq: 0,
+                lastRemoteHitSeq: 0,
+                shotSeq: 0,
+                hitSeq: 0,
+                lastHitTarget: '',
                 gearLabel: 'עצירה',
                 stats: {
                     kills: 0,
@@ -1623,18 +1644,119 @@
         function syncRemotePlayersFromRoom(roomData) {
             if (!roomData || !roomData.players) return;
             const myUid = getActiveUid();
+            const myUnit = STATE.units.find(u => u.isLocalPlayer);
+
             for (const [uid, pData] of Object.entries(roomData.players)) {
                 if (uid === myUid) continue;
                 const unit = STATE.units.find(u => u.uid === uid);
-                if (unit) {
-                    unit.x += (pData.x - unit.x) * 0.45;
-                    unit.y += (pData.y - unit.y) * 0.45;
-                    unit.angle = pData.angle ?? unit.angle;
-                    unit.turretAngle = pData.turretAngle ?? unit.turretAngle;
-                    unit.lives = pData.lives ?? unit.lives;
+                if (!unit) continue;
+
+                // Smooth interpolation target + velocity prediction
+                unit.targetX = pData.x ?? unit.targetX;
+                unit.targetY = pData.y ?? unit.targetY;
+                unit.vx = pData.vx ?? 0;
+                unit.vy = pData.vy ?? 0;
+                unit.targetAngle = pData.angle ?? unit.targetAngle;
+                unit.targetTurretAngle = pData.turretAngle ?? unit.targetTurretAngle;
+
+                // Spawn visual bullet when remote player fires
+                if (typeof pData.shotSeq === 'number' && pData.shotSeq > unit.lastRemoteShotSeq) {
+                    unit.lastRemoteShotSeq = pData.shotSeq;
+                    const barrelLen = 34;
+                    const bx = unit.x + Math.cos(unit.targetTurretAngle) * barrelLen;
+                    const by = unit.y + Math.sin(unit.targetTurretAngle) * barrelLen;
+                    STATE.bullets.push({
+                        ownerId: unit.id,
+                        team: unit.team,
+                        x: bx,
+                        y: by,
+                        prevX: bx,
+                        prevY: by,
+                        vx: Math.cos(unit.targetTurretAngle) * 580,
+                        vy: Math.sin(unit.targetTurretAngle) * 580,
+                        radius: 5.5,
+                        life: 1.85,
+                        visualOnly: true
+                    });
+                    unit.recoilOffset = 7.5;
+                    unit.muzzleFlash = 0.09;
+                }
+
+                // Apply confirmed hit reported by remote shooter against our local player
+                if (typeof pData.hitSeq === 'number' && pData.hitSeq > unit.lastRemoteHitSeq) {
+                    unit.lastRemoteHitSeq = pData.hitSeq;
+                    if (myUnit && myUnit.alive && pData.lastHitTarget === myUid) {
+                        myUnit.lives = Math.max(0, myUnit.lives - 1);
+                        myUnit.invulnTimer = 0.75;
+                        spawnParticles(myUnit.x, myUnit.y, myUnit.team === 'blue' ? '#3b82f6' : '#ef4444', 18, 1.1);
+                        spawnShockwave(myUnit.x, myUnit.y, '#fbbf24', 65);
+                        sfx.playHit();
+                        if (myUnit.lives <= 0) {
+                            myUnit.alive = false;
+                            spawnParticles(myUnit.x, myUnit.y, '#f97316', 34, 1.45);
+                            spawnShockwave(myUnit.x, myUnit.y, '#ef4444', 120);
+                            spawnEliminationTaunt(myUnit.x, myUnit.y);
+                            sfx.playEliminate();
+                        }
+                    }
+                }
+
+                // Sync authoritative lives of remote unit (never overwrite recent local hit)
+                if (typeof pData.lives === 'number' && unit.invulnTimer <= 0) {
+                    const wasAlive = unit.alive;
+                    unit.lives = pData.lives;
                     unit.alive = unit.lives > 0;
+                    if (wasAlive && !unit.alive) {
+                        spawnParticles(unit.x, unit.y, '#f97316', 34, 1.45);
+                        spawnShockwave(unit.x, unit.y, '#ef4444', 120);
+                        spawnEliminationTaunt(unit.x, unit.y);
+                        sfx.playEliminate();
+                    }
                 }
             }
+        }
+
+        function updateRemoteUnit(unit, dt) {
+            if (unit.invulnTimer > 0) unit.invulnTimer -= dt;
+            if (unit.recoilOffset > 0) unit.recoilOffset = Math.max(0, unit.recoilOffset - dt * 36);
+            if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
+
+            // Advance predicted position slightly using velocity
+            unit.targetX += (unit.vx || 0) * dt * 0.55;
+            unit.targetY += (unit.vy || 0) * dt * 0.55;
+
+            const dx = unit.targetX - unit.x;
+            const dy = unit.targetY - unit.y;
+            const dist = Math.hypot(dx, dy);
+
+            if (dist > 260) {
+                unit.x = unit.targetX;
+                unit.y = unit.targetY;
+            } else {
+                const smooth = Math.min(1, dt * 15);
+                unit.x += dx * smooth;
+                unit.y += dy * smooth;
+                if (dist > 1.5) {
+                    unit.trackPhase += dist * smooth * 0.14;
+                    unit.treadDropAccum += dist * smooth;
+                    if (unit.treadDropAccum >= 28) {
+                        unit.treadDropAccum = 0;
+                        STATE.treadMarks.push({
+                            x: unit.x,
+                            y: unit.y,
+                            angle: unit.angle,
+                            life: 5.0,
+                            maxLife: 5.0
+                        });
+                    }
+                }
+            }
+
+            const angleDiff = normalizeAngle(unit.targetAngle - unit.angle);
+            unit.angle = normalizeAngle(unit.angle + angleDiff * Math.min(1, dt * 16));
+
+            const turretDiff = normalizeAngle(unit.targetTurretAngle - unit.turretAngle);
+            unit.turretAngle = normalizeAngle(unit.turretAngle + turretDiff * Math.min(1, dt * 18));
         }
 
         // --- COMBAT, PARTICLES & FLOATING TAUNTS ---
@@ -1712,6 +1834,9 @@
             unit.recoilOffset = 7.5;
             unit.muzzleFlash = 0.09;
             unit.stats.shots++;
+            if (unit.isLocalPlayer) {
+                unit.shotSeq = (unit.shotSeq || 0) + 1;
+            }
 
             spawnParticles(bx, by, '#fbbf24', 5, 0.55);
             if (unit.isLocalPlayer) sfx.playShoot();
@@ -1813,6 +1938,8 @@
             if (Math.abs(moveSpeed) > 1) {
                 const vx = Math.cos(unit.angle) * moveSpeed * dt;
                 const vy = Math.sin(unit.angle) * moveSpeed * dt;
+                unit.vx = Math.cos(unit.angle) * moveSpeed;
+                unit.vy = Math.sin(unit.angle) * moveSpeed;
                 moveWithCollisions(unit, vx, vy);
                 unit.trackPhase += Math.abs(moveSpeed) * dt * 0.14;
                 unit.treadDropAccum += Math.abs(moveSpeed) * dt;
@@ -1826,6 +1953,9 @@
                         maxLife: 5.5
                     });
                 }
+            } else {
+                unit.vx = 0;
+                unit.vy = 0;
             }
 
             if (input.firePressed || input.keys['Space']) {
@@ -1907,7 +2037,9 @@
                 if (!unit.alive) continue;
                 if (unit.isLocalPlayer) {
                     updatePlayerUnit(unit, dt);
-                } else if (!unit.isRemote) {
+                } else if (unit.isRemote) {
+                    updateRemoteUnit(unit, dt);
+                } else {
                     updateBotUnit(unit, dt);
                 }
             }
@@ -1944,6 +2076,12 @@
                     if (!target.alive || target.team === b.team) continue;
                     const d = Math.hypot(target.x - b.x, target.y - b.y);
                     if (d <= target.radius + b.radius) {
+                        if (b.visualOnly) {
+                            spawnParticles(b.x, b.y, '#fbbf24', 6, 0.5);
+                            STATE.bullets.splice(i, 1);
+                            break;
+                        }
+
                         const attacker = STATE.units.find(u => u.id === b.ownerId);
                         if (attacker) {
                             attacker.stats.hits++;
@@ -1956,6 +2094,13 @@
                             spawnParticles(b.x, b.y, target.team === 'blue' ? '#3b82f6' : '#ef4444', 18, 1.1);
                             spawnShockwave(b.x, b.y, '#fbbf24', 65);
                             sfx.playHit();
+
+                            // Broadcast confirmed hit on remote human opponent
+                            if (attacker && attacker.isLocalPlayer && target.isRemote) {
+                                attacker.hitSeq = (attacker.hitSeq || 0) + 1;
+                                attacker.lastHitTarget = target.uid;
+                                STATE.lastNetSync = 0; // Force immediate cloud sync
+                            }
 
                             if (target.lives <= 0) {
                                 target.alive = false;
@@ -2531,30 +2676,40 @@
 
         async function syncLocalPlayerToFirestore(now) {
             if (STATE.mode !== 'online' || !STATE.roomCode) return;
-            if (now - STATE.lastNetSync < 110) return;
+            if (now - STATE.lastNetSync < 65) return;
             STATE.lastNetSync = now;
 
             const localUnit = STATE.units.find(u => u.isLocalPlayer);
             if (!localUnit) return;
             const uid = getActiveUid();
 
-            if (cloudReady && db && currentUser) {
+            if (cloudReady && db) {
                 try {
                     await updateDoc(getRoomDocRef(STATE.roomCode), {
                         [`players.${uid}.x`]: Math.round(localUnit.x),
                         [`players.${uid}.y`]: Math.round(localUnit.y),
+                        [`players.${uid}.vx`]: Math.round(localUnit.vx || 0),
+                        [`players.${uid}.vy`]: Math.round(localUnit.vy || 0),
                         [`players.${uid}.angle`]: Number(localUnit.angle.toFixed(2)),
                         [`players.${uid}.turretAngle`]: Number(localUnit.turretAngle.toFixed(2)),
-                        [`players.${uid}.lives`]: localUnit.lives
+                        [`players.${uid}.lives`]: localUnit.lives,
+                        [`players.${uid}.shotSeq`]: localUnit.shotSeq || 0,
+                        [`players.${uid}.hitSeq`]: localUnit.hitSeq || 0,
+                        [`players.${uid}.lastHitTarget`]: localUnit.lastHitTarget || ''
                     });
                 } catch (e) {}
             } else if (STATE.roomData && STATE.roomData.players && STATE.roomData.players[uid]) {
                 Object.assign(STATE.roomData.players[uid], {
                     x: Math.round(localUnit.x),
                     y: Math.round(localUnit.y),
+                    vx: Math.round(localUnit.vx || 0),
+                    vy: Math.round(localUnit.vy || 0),
                     angle: Number(localUnit.angle.toFixed(2)),
                     turretAngle: Number(localUnit.turretAngle.toFixed(2)),
-                    lives: localUnit.lives
+                    lives: localUnit.lives,
+                    shotSeq: localUnit.shotSeq || 0,
+                    hitSeq: localUnit.hitSeq || 0,
+                    lastHitTarget: localUnit.lastHitTarget || ''
                 });
                 saveLocalRoom(STATE.roomCode, STATE.roomData);
             }
@@ -2849,7 +3004,7 @@
             STATE.roomData.fillBots = fillBots;
             STATE.roomData.status = 'playing';
 
-            if (cloudReady && db && currentUser) {
+            if (cloudReady && db) {
                 try {
                     await updateDoc(getRoomDocRef(STATE.roomCode), {
                         fillBots,
