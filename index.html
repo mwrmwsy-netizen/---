@@ -115,69 +115,82 @@
                 <div id="update-version-label" class="text-[11px] text-emerald-100 font-semibold">עדכון חדש זמין למשחק</div>
             </div>
         </div>
-        <button id="apply-update-btn" class="px-4 py-2 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 font-black text-xs sm:text-sm shadow-md whitespace-nowrap active:scale-95 transition">
+        <button id="apply-update-btn" class="px-4 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 font-black text-xs sm:text-sm shadow-lg whitespace-nowrap transition active:scale-95">
             עדכן עכשיו 🔄
         </button>
     </div>
 
-    <!-- Toast Notification Banner (No alert() used) -->
-    <div id="toast-banner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[70] bg-slate-800/95 border border-blue-400/50 text-white px-4 py-2 rounded-full shadow-2xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all">
+    <!-- Notification Toast -->
+    <div id="toast-banner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[70] bg-slate-900/95 border border-blue-500/50 text-white px-4 py-2.5 rounded-2xl shadow-2xl text-xs sm:text-sm font-bold flex items-center gap-2 animate-pop">
         <span id="toast-icon">ℹ️</span>
-        <span id="toast-text">הודעת מערכת</span>
+        <span id="toast-text">הודעה</span>
     </div>
 
-    <!-- Top HUD (Heads-Up Display) -->
-    <div id="hud" class="hidden fixed top-0 left-0 right-0 z-30 p-2.5 sm:p-3 flex justify-between items-start bg-gradient-to-b from-slate-950/95 via-slate-950/60 to-transparent pointer-events-none">
+    <!-- Top HUD (Heads-Up Display) - Clean Minimal Bar + Collapsible Dropdown Column -->
+    <div id="hud" class="hidden fixed top-0 left-0 right-0 z-30 p-2 sm:p-2.5 flex justify-between items-start bg-gradient-to-b from-slate-950/85 via-slate-950/35 to-transparent pointer-events-none">
         <!-- Blue Team Score -->
-        <div class="flex items-center gap-2 bg-blue-950/85 border border-blue-500/40 px-3 py-1.5 rounded-xl shadow-lg">
-            <div class="w-2.5 h-2.5 rounded-full bg-blue-400 animate-pulse"></div>
-            <span class="text-xs font-bold text-blue-200">כחולים:</span>
-            <span id="blue-alive" class="text-base sm:text-lg font-extrabold text-white">3</span>
+        <div class="flex items-center gap-1.5 bg-blue-950/85 border border-blue-500/40 px-2.5 py-1.5 rounded-xl shadow-lg">
+            <div class="w-2 h-2 rounded-full bg-blue-400 animate-pulse"></div>
+            <span class="text-[11px] font-bold text-blue-200">כחולים:</span>
+            <span id="blue-alive" class="text-sm sm:text-base font-extrabold text-white">3</span>
         </div>
 
-        <!-- Center HUD: Player Lives (3 Hearts), Ammo, 360° Compass & Quick Controls -->
-        <div class="flex flex-col items-center gap-1.5 pointer-events-auto">
-            <div class="flex flex-wrap justify-center items-center gap-1.5">
-                <div id="player-hearts" class="flex items-center gap-1 bg-slate-900/95 border border-slate-700 px-3 py-1 rounded-full shadow-xl">
+        <!-- Center HUD: Essential Lives & Ammo + Single Collapsible Options Menu -->
+        <div class="flex flex-col items-center gap-1.5 pointer-events-auto relative">
+            <div class="flex items-center gap-1.5">
+                <div id="player-hearts" class="flex items-center gap-0.5 bg-slate-900/95 border border-slate-700 px-2.5 py-1 rounded-full shadow-xl">
                     <!-- 3 Hearts injected via JS -->
                 </div>
                 <div id="hud-ammo-badge" class="bg-slate-900/95 border border-sky-500/40 px-2.5 py-1 rounded-full text-[11px] font-extrabold text-sky-300 flex items-center gap-1.5 shadow">
                     <span id="hud-ammo-pips" class="flex items-center gap-0.5"></span>
                     <span id="hud-ammo-text">6/6</span>
                 </div>
-                <div id="hud-compass-badge" class="bg-slate-900/95 border border-amber-500/40 px-2.5 py-1 rounded-full text-[11px] font-extrabold text-amber-300 flex items-center gap-1 shadow">
-                    <span>🧭</span>
-                    <span id="hud-heading-deg">315°</span>
-                    <span id="hud-gear-badge" class="text-[10px] px-1.5 rounded bg-slate-800 text-slate-300">N</span>
-                </div>
-                <div id="hud-room-badge" class="hidden bg-emerald-950/90 border border-emerald-500/40 px-2.5 py-1 rounded-full text-[11px] font-bold text-emerald-300">
-                    חדר: <span id="hud-room-code">----</span>
-                </div>
+                <button id="hud-menu-toggle" class="bg-slate-900/95 hover:bg-slate-800 border border-slate-600 px-2.5 py-1 rounded-full text-xs font-extrabold text-white shadow-xl flex items-center gap-1 transition">
+                    <span>☰</span>
+                    <span class="hidden sm:inline">אפשרויות</span>
+                </button>
             </div>
-            <div class="flex flex-wrap justify-center gap-1.5">
-                <button id="hud-reload-btn" class="text-[11px] bg-slate-800/90 hover:bg-slate-700 border border-sky-500/40 px-2.5 py-1 rounded-full text-sky-300 font-semibold transition flex items-center gap-1">
-                    <span>🔄</span> טעינה
+
+            <!-- Single-Column Collapsible Options Dropdown -->
+            <div id="hud-dropdown-column" class="hidden w-48 bg-slate-900/95 border border-slate-700/90 backdrop-blur-md rounded-2xl p-1.5 shadow-2xl flex flex-col gap-1 text-right animate-pop">
+                <!-- Compass, Gear & Room Info inside Menu -->
+                <div class="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-950/80 border border-slate-800 text-[11px] font-bold text-amber-300">
+                    <span>🧭 מצפן: <span id="hud-heading-deg">0°</span></span>
+                    <span id="hud-gear-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300">סבסוב</span>
+                </div>
+                <div id="hud-room-badge" class="hidden px-2.5 py-1 rounded-xl bg-emerald-950/80 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 text-center">
+                    קוד חדר: <span id="hud-room-code">----</span>
+                </div>
+
+                <button id="hud-reload-btn" class="w-full text-right text-xs bg-slate-800/80 hover:bg-slate-700 px-3 py-2 rounded-xl text-sky-300 font-bold transition flex items-center justify-between">
+                    <span>🔄 טעינת תחמושת</span>
+                    <span class="text-[10px] text-slate-400">R</span>
                 </button>
-                <button id="hud-settings-btn" class="text-[11px] bg-slate-800/90 hover:bg-slate-700 border border-slate-600 px-2.5 py-1 rounded-full text-amber-300 font-semibold transition flex items-center gap-1">
-                    <span>⚙️</span> שליטה 360°
+                <button id="hud-settings-btn" class="w-full text-right text-xs bg-slate-800/80 hover:bg-slate-700 px-3 py-2 rounded-xl text-amber-300 font-bold transition flex items-center justify-between">
+                    <span>⚙️ שליטה 360°</span>
+                    <span class="text-[10px] text-slate-400">הגדרות</span>
                 </button>
-                <button id="hud-music-btn" class="text-[11px] bg-purple-950/90 hover:bg-purple-900 border border-purple-500/50 px-2.5 py-1 rounded-full text-purple-200 font-semibold transition flex items-center gap-1">
-                    <span>🎵</span> <span id="hud-music-label">מוזיקה</span>
+                <button id="hud-music-btn" class="w-full text-right text-xs bg-purple-950/80 hover:bg-purple-900/90 border border-purple-500/30 px-3 py-2 rounded-xl text-purple-200 font-bold transition flex items-center justify-between">
+                    <span>🎵 <span id="hud-music-label">מוזיקה</span></span>
+                    <span class="text-[10px] text-purple-300">DJ</span>
                 </button>
-                <button id="hud-sound-btn" class="text-[11px] bg-slate-800/90 hover:bg-slate-700 border border-slate-600 px-2.5 py-1 rounded-full text-slate-200 font-semibold transition">
-                    🔊
+                <button id="hud-sound-btn" class="w-full text-right text-xs bg-slate-800/80 hover:bg-slate-700 px-3 py-2 rounded-xl text-slate-200 font-bold transition flex items-center justify-between">
+                    <span>🔊 צלילי משחק</span>
+                    <span id="hud-sound-state" class="text-[10px] text-emerald-400">פעיל</span>
                 </button>
-                <button id="menu-btn" class="text-[11px] bg-slate-800/90 hover:bg-slate-700 border border-slate-600 px-2.5 py-1 rounded-full text-slate-300 font-semibold transition">
-                    יציאה ✕
+                <div class="border-t border-slate-800 my-0.5"></div>
+                <button id="menu-btn" class="w-full text-right text-xs bg-rose-950/70 hover:bg-rose-900/80 border border-rose-500/30 px-3 py-2 rounded-xl text-rose-300 font-bold transition flex items-center justify-between">
+                    <span>🚪 יציאה לתפריט</span>
+                    <span>✕</span>
                 </button>
             </div>
         </div>
 
         <!-- Red Team Score -->
-        <div class="flex items-center gap-2 bg-red-950/85 border border-red-500/40 px-3 py-1.5 rounded-xl shadow-lg">
-            <span class="text-xs font-bold text-red-200">אדומים:</span>
-            <span id="red-alive" class="text-base sm:text-lg font-extrabold text-white">3</span>
-            <div class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></div>
+        <div class="flex items-center gap-1.5 bg-red-950/85 border border-red-500/40 px-2.5 py-1.5 rounded-xl shadow-lg">
+            <span class="text-[11px] font-bold text-red-200">אדומים:</span>
+            <span id="red-alive" class="text-sm sm:text-base font-extrabold text-white">3</span>
+            <div class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></div>
         </div>
     </div>
 
@@ -616,7 +629,7 @@
         initFirebase();
 
         // --- LIVE APP UPDATE DETECTOR ("עדכן עכשיו") ---
-        const APP_BUILD_VERSION = 'v1.8.0-HD';
+        const APP_BUILD_VERSION = 'v1.9.0-CleanHUD';
         let initialPageSignature = null;
         let updateBannerShown = false;
 
@@ -2745,6 +2758,7 @@
             document.getElementById('end-screen').classList.add('hidden');
             document.getElementById('settings-modal').classList.add('hidden');
             document.getElementById('music-modal').classList.add('hidden');
+            document.getElementById('hud-dropdown-column').classList.add('hidden');
             document.getElementById('hud').classList.remove('hidden');
             document.getElementById('controls-layer').classList.remove('hidden');
             applyControlSchemeUI();
@@ -2774,6 +2788,23 @@
         }
 
         // --- UI EVENT LISTENERS ---
+        const hudDropdown = document.getElementById('hud-dropdown-column');
+        const hudMenuToggle = document.getElementById('hud-menu-toggle');
+        hudMenuToggle.addEventListener('click', (e) => {
+            e.stopPropagation();
+            hudDropdown.classList.toggle('hidden');
+        });
+        document.addEventListener('click', (e) => {
+            if (!hudDropdown.classList.contains('hidden') && !hudDropdown.contains(e.target) && !hudMenuToggle.contains(e.target)) {
+                hudDropdown.classList.add('hidden');
+            }
+        });
+        hudDropdown.querySelectorAll('button').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (btn.id !== 'hud-sound-btn') hudDropdown.classList.add('hidden');
+            });
+        });
+
         document.getElementById('tab-solo').addEventListener('click', () => {
             document.getElementById('tab-solo').className = 'py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs sm:text-sm shadow transition';
             document.getElementById('tab-online').className = 'py-2.5 rounded-xl text-slate-400 hover:text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5';
@@ -2906,7 +2937,11 @@
             sfx.init();
             const muted = sfx.toggleMute();
             arenaMusic.syncMuteState();
-            document.getElementById('hud-sound-btn').textContent = muted ? '🔇' : '🔊';
+            const soundStateEl = document.getElementById('hud-sound-state');
+            if (soundStateEl) {
+                soundStateEl.textContent = muted ? 'מושתק 🔇' : 'פעיל 🔊';
+                soundStateEl.className = muted ? 'text-[10px] text-rose-400' : 'text-[10px] text-emerald-400';
+            }
             document.getElementById('main-sound-btn').textContent = muted ? '🔇 מושתק' : '🔊 קול';
             showToast(muted ? 'הצלילים הושתקו' : 'הצלילים הופעלו', muted ? '🔇' : '🔊');
         }
