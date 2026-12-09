@@ -704,7 +704,7 @@
         }
 
         // --- LIVE APP UPDATE NOTIFIER ("עדכן עכשיו") ---
-        const APP_VERSION = 'v3.2-mormusai-ultra-smooth';
+        const APP_VERSION = 'v3.3-mormusai-buttery-smooth';
         function initLiveUpdateWatcher() {
             if (!db) return;
             try {
@@ -1656,23 +1656,31 @@
                 const unit = STATE.units.find(u => u.uid === uid);
                 if (!unit) continue;
 
-                // Estimate packet flight latency to compensate delay (lead prediction)
-                const nowMs = Date.now();
-                const packetAgeSec = pData.ts
-                    ? Math.max(0.03, Math.min(0.22, (nowMs - pData.ts) / 1000))
-                    : 0.075;
+                const newX = typeof pData.x === 'number' ? pData.x : unit.targetX;
+                const newY = typeof pData.y === 'number' ? pData.y : unit.targetY;
+                const nowPerf = performance.now();
 
-                const vx = pData.vx ?? 0;
-                const vy = pData.vy ?? 0;
+                // Compute smooth velocity directly from consecutive snapshots if needed
+                if (unit.lastNetUpdate) {
+                    const elapsed = Math.max(0.025, Math.min(0.25, (nowPerf - unit.lastNetUpdate) / 1000));
+                    const derivedVx = (newX - unit.targetX) / elapsed;
+                    const derivedVy = (newY - unit.targetY) / elapsed;
+                    const reportedVx = typeof pData.vx === 'number' ? pData.vx : derivedVx;
+                    const reportedVy = typeof pData.vy === 'number' ? pData.vy : derivedVy;
+                    unit.vx = reportedVx * 0.7 + derivedVx * 0.3;
+                    unit.vy = reportedVy * 0.7 + derivedVy * 0.3;
+                } else {
+                    unit.vx = pData.vx ?? 0;
+                    unit.vy = pData.vy ?? 0;
+                    unit.x = newX;
+                    unit.y = newY;
+                }
 
-                // Advance target position forward by packet flight time so there is zero visual lag
-                unit.vx = vx;
-                unit.vy = vy;
-                unit.targetX = (pData.x ?? unit.targetX) + vx * packetAgeSec;
-                unit.targetY = (pData.y ?? unit.targetY) + vy * packetAgeSec;
+                unit.targetX = newX;
+                unit.targetY = newY;
                 unit.targetAngle = pData.angle ?? unit.targetAngle;
                 unit.targetTurretAngle = pData.turretAngle ?? unit.targetTurretAngle;
-                unit.lastNetUpdate = performance.now();
+                unit.lastNetUpdate = nowPerf;
 
                 // Spawn visual bullet when remote player fires
                 if (typeof pData.shotSeq === 'number' && pData.shotSeq > unit.lastRemoteShotSeq) {
@@ -1737,36 +1745,34 @@
             if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
             const timeSincePacket = (performance.now() - (unit.lastNetUpdate || performance.now())) / 1000;
-            const activeVel = timeSincePacket < 0.28;
-            const vx = activeVel ? (unit.vx || 0) : 0;
-            const vy = activeVel ? (unit.vy || 0) : 0;
+            // Extrapolate gently only within a short 110ms window so it never overshoots and snaps back
+            const extrapDt = timeSincePacket < 0.11 ? dt : 0;
+            const vx = timeSincePacket < 0.18 ? (unit.vx || 0) : 0;
+            const vy = timeSincePacket < 0.18 ? (unit.vy || 0) : 0;
 
-            // 1. Advance target anchor continuously at full 1:1 speed along reported velocity
-            if (Math.hypot(vx, vy) > 1) {
-                unit.targetX = Math.max(unit.radius + 24, Math.min(WORLD.width - unit.radius - 24, unit.targetX + vx * dt));
-                unit.targetY = Math.max(unit.radius + 24, Math.min(WORLD.height - unit.radius - 24, unit.targetY + vy * dt));
+            if (extrapDt > 0 && Math.hypot(vx, vy) > 2) {
+                unit.targetX = Math.max(unit.radius + 24, Math.min(WORLD.width - unit.radius - 24, unit.targetX + vx * extrapDt));
+                unit.targetY = Math.max(unit.radius + 24, Math.min(WORLD.height - unit.radius - 24, unit.targetY + vy * extrapDt));
             }
 
             const prevX = unit.x;
             const prevY = unit.y;
 
-            // 2. Snap tightly to real-time predicted position with high responsiveness
+            // Smooth exponential interpolation (critically damped, zero jitter/snapping)
             const errX = unit.targetX - unit.x;
             const errY = unit.targetY - unit.y;
             const dist = Math.hypot(errX, errY);
 
-            if (dist > 260) {
+            if (dist > 320) {
                 unit.x = unit.targetX;
                 unit.y = unit.targetY;
-            } else {
-                const springRate = Math.hypot(vx, vy) > 5 ? 18 : 22;
-                const moveX = (vx + errX * springRate) * dt;
-                const moveY = (vy + errY * springRate) * dt;
-                moveWithCollisions(unit, moveX, moveY);
+            } else if (dist > 0.15) {
+                const blend = 1 - Math.exp(-15 * dt);
+                moveWithCollisions(unit, errX * blend, errY * blend);
             }
 
             const movedDist = Math.hypot(unit.x - prevX, unit.y - prevY);
-            if (movedDist > 0.35) {
+            if (movedDist > 0.25) {
                 unit.trackPhase += movedDist * 0.14;
                 unit.treadDropAccum += movedDist;
                 if (unit.treadDropAccum >= 26) {
@@ -1781,8 +1787,8 @@
                 }
             }
 
-            // 3. Fast, crisp angular tracking matching local tank turn responsiveness
-            const rotFactor = 1 - Math.exp(-26 * dt);
+            // Smooth angular interpolation
+            const rotFactor = 1 - Math.exp(-18 * dt);
             const angleDiff = normalizeAngle(unit.targetAngle - unit.angle);
             unit.angle = normalizeAngle(unit.angle + angleDiff * rotFactor);
 
@@ -2462,28 +2468,6 @@
             ctx.strokeStyle = '#dc2626';
             ctx.lineWidth = 3.5;
             ctx.stroke();
-
-            // Rotating Center Arena Tactical Ring
-            ctx.save();
-            ctx.translate(WORLD.width / 2, WORLD.height / 2);
-            ctx.rotate(nowSec * 0.35);
-            ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
-            ctx.lineWidth = 5;
-            ctx.setLineDash([28, 18]);
-            ctx.beginPath();
-            ctx.arc(0, 0, 170, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            ctx.rotate(-nowSec * 0.7);
-            ctx.strokeStyle = 'rgba(59, 130, 246, 0.5)';
-            ctx.lineWidth = 3;
-            ctx.setLineDash([14, 14]);
-            ctx.beginPath();
-            ctx.arc(0, 0, 120, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.restore();
 
             // Outer Arena Border Wall
             ctx.strokeStyle = '#1e293b';
