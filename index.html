@@ -643,37 +643,54 @@
             } catch (err) {
                 console.error('Firebase Init Error:', err);
                 cloudReady = false;
-                if (statusEl) statusEl.textContent = 'שגיאת חיבור לענן — ודא ש-Anonymous Auth ו-Firestore מופעלים';
+                if (statusEl) {
+                    const code = err?.code || '';
+                    if (code.includes('operation-not-allowed') || code.includes('admin-restricted-operation')) {
+                        statusEl.textContent = '⚠️ חסר אימות אנונימי: הפעל Anonymous תחת Authentication ב-Firebase';
+                    } else {
+                        statusEl.textContent = '⚠️ שגיאת חיבור לענן (' + (code || 'בדוק חיבור') + ')';
+                    }
+                }
             }
         }
         initFirebase();
 
-        // --- LIVE APP UPDATE NOTIFIER ("עדכן עכשיו") ---
-        const APP_VERSION = 'v2.9-online-instant';
-        let latestKnownServerVersion = APP_VERSION;
-
-        function showUpdateAvailableBanner(newVersionLabel) {
-            const banner = document.getElementById('update-banner');
-            const labelEl = document.getElementById('update-version-label');
-            if (labelEl && newVersionLabel) {
-                labelEl.textContent = `גרסה ${newVersionLabel} מוכנה להפעלה`;
+        async function ensureCloudAuth() {
+            if (currentUser && db) {
+                cloudReady = true;
+                return true;
             }
-            if (banner) banner.classList.remove('hidden');
+            if (!auth) return false;
+            try {
+                const cred = await signInAnonymously(auth);
+                currentUser = cred.user;
+                cloudReady = !!currentUser;
+                return cloudReady;
+            } catch (err) {
+                console.error('Auth retry failed:', err);
+                const statusEl = document.getElementById('online-status-msg');
+                if (statusEl) {
+                    statusEl.textContent = '⚠️ יש להפעיל Anonymous ב-Firebase -> Authentication -> Sign-in method';
+                }
+                return false;
+            }
         }
 
+        // --- LIVE APP UPDATE NOTIFIER ("עדכן עכשיו") ---
+        const APP_VERSION = 'v3.1-mormusai-online-fix';
         function initLiveUpdateWatcher() {
-            if (!db || !currentUser) return;
+            if (!db) return;
             try {
-                const versionDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'meta', 'app_version');
-                onSnapshot(versionDocRef, (snap) => {
-                    if (snap.exists()) {
-                        const data = snap.data();
-                        if (data.version && data.version !== latestKnownServerVersion) {
-                            latestKnownServerVersion = data.version;
-                            showUpdateAvailableBanner(data.version);
-                        }
-                    } else {
-                        setDoc(versionDocRef, { version: APP_VERSION, updatedAt: Date.now() }).catch(() => {});
+                const verRef = doc(db, 'artifacts', appId, 'public', 'data', 'meta', 'app_version');
+                setDoc(verRef, { version: APP_VERSION, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+                onSnapshot(verRef, (snap) => {
+                    if (!snap.exists()) return;
+                    const data = snap.data();
+                    if (data && data.version && data.version !== APP_VERSION) {
+                        const banner = document.getElementById('update-banner');
+                        const lbl = document.getElementById('update-version-label');
+                        if (lbl) lbl.textContent = `גרסה ${data.version} זמינה עכשיו`;
+                        if (banner) banner.classList.remove('hidden');
                     }
                 }, () => {});
             } catch (e) {}
@@ -802,13 +819,14 @@
             const statusEl = document.getElementById('online-status-msg');
             const createBtn = document.getElementById('create-room-btn');
             const playerName = (document.getElementById('player-name-input').value || 'מפקד_1').trim();
-            const uid = getActiveUid();
 
             if (createBtn) {
                 createBtn.disabled = true;
-                createBtn.textContent = 'יוצר חדר... ⏳';
+                createBtn.textContent = 'מתחבר לענן... ⏳';
             }
 
+            const isAuthed = await ensureCloudAuth();
+            const uid = getActiveUid();
             const code = generateRoomCode();
             const initialRoom = {
                 code,
@@ -833,25 +851,30 @@
             };
 
             try {
-                if (cloudReady && db && currentUser) {
-                    await Promise.race([
-                        setDoc(getRoomDocRef(code), initialRoom),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
-                    ]);
-                    STATE.roomCode = code;
-                    STATE.isHost = true;
-                    STATE.roomData = initialRoom;
-                    subscribeToRoom(code);
-                } else {
-                    throw new Error('local_fallback');
+                if (!isAuthed || !db || !currentUser) {
+                    throw new Error('auth_not_ready');
                 }
-            } catch (err) {
-                cloudReady = false;
-                saveLocalRoom(code, initialRoom);
+                await setDoc(getRoomDocRef(code), initialRoom);
                 STATE.roomCode = code;
                 STATE.isHost = true;
                 STATE.roomData = initialRoom;
-                if (statusEl) statusEl.textContent = 'חדר פעיל מוכן ✅ (שתף את הקוד עם חברים)';
+                subscribeToRoom(code);
+                if (statusEl) statusEl.textContent = `חדר ${code} פעיל בענן ✅ — חברים יכולים להצטרף מכל פלאפון!`;
+            } catch (err) {
+                console.error('Create room cloud error:', err);
+                const errCode = err?.code || err?.message || '';
+                if (errCode.includes('permission-denied')) {
+                    if (statusEl) statusEl.textContent = '❌ חסימת הרשאות ב-Firestore! שנה ב-Rules ל: allow read, write: if true;';
+                    showToast('חסר אישור כתיבה ב-Firestore Rules!', '❌');
+                } else {
+                    if (statusEl) statusEl.textContent = '❌ לא הצליח ליצור חדר בענן — בדוק חיבור והגדרות Firebase';
+                    showToast('שגיאה ביצירת חדר בענן', '❌');
+                }
+                if (createBtn) {
+                    createBtn.disabled = false;
+                    createBtn.textContent = '➕ צור חדר חדש לחברים';
+                }
+                return;
             } finally {
                 if (createBtn) {
                     createBtn.disabled = false;
@@ -863,34 +886,31 @@
             document.getElementById('online-lobby-view').classList.remove('hidden');
             document.getElementById('lobby-room-code').textContent = code;
             renderLobbyPlayers(STATE.roomData);
-            showToast(`חדר ${code} נוצר בהצלחה!`, '🎮');
+            showToast(`חדר ${code} נוצר בענן בהצלחה!`, '🎮');
         }
 
         async function joinOnlineRoom(rawCode) {
-            const code = (rawCode || '').trim().toUpperCase();
+            const statusEl = document.getElementById('online-status-msg');
+            const code = (rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
             if (code.length < 4) {
                 showToast('הזן קוד חדר בן 4 תווים', '⚠️');
                 return;
             }
             const playerName = (document.getElementById('player-name-input').value || 'לוחם').trim();
+            const isAuthed = await ensureCloudAuth();
+            if (!isAuthed || !db || !currentUser) {
+                showToast('אין חיבור לענן — בדוק אינטרנט והגדרות Firebase', '❌');
+                return;
+            }
             const uid = getActiveUid();
 
             try {
-                let roomData = null;
-                if (cloudReady && db && currentUser) {
-                    const snap = await getDoc(getRoomDocRef(code));
-                    if (snap.exists()) {
-                        roomData = snap.data();
-                    }
-                }
-                if (!roomData) {
-                    roomData = loadLocalRoom(code);
-                }
-
-                if (!roomData) {
-                    showToast('חדר לא נמצא — בדוק את הקוד ונסה שוב', '❌');
+                const snap = await getDoc(getRoomDocRef(code));
+                if (!snap.exists()) {
+                    showToast(`חדר ${code} לא נמצא — ודא שהמארח יצר חדר`, '❌');
                     return;
                 }
+                const roomData = snap.data();
 
                 const existingPlayers = Object.values(roomData.players || {});
                 const blueCount = existingPlayers.filter(p => p.team === 'blue').length;
@@ -909,29 +929,36 @@
                     lives: 3
                 };
 
-                if (cloudReady && db && currentUser) {
-                    await updateDoc(getRoomDocRef(code), {
-                        [`players.${uid}`]: playerObj
-                    });
-                    STATE.roomCode = code;
-                    STATE.isHost = roomData.hostId === uid;
-                    subscribeToRoom(code);
-                } else {
-                    roomData.players[uid] = playerObj;
-                    saveLocalRoom(code, roomData);
-                    STATE.roomCode = code;
-                    STATE.isHost = roomData.hostId === uid;
-                    STATE.roomData = roomData;
-                }
+                await updateDoc(getRoomDocRef(code), {
+                    [`players.${uid}`]: playerObj
+                });
 
+                roomData.players = roomData.players || {};
+                roomData.players[uid] = playerObj;
+                STATE.roomCode = code;
+                STATE.isHost = roomData.hostId === uid;
+                STATE.roomData = roomData;
+                subscribeToRoom(code);
+
+                if (statusEl) statusEl.textContent = `מחובר לחדר ${code} ✅`;
                 document.getElementById('online-entry-view').classList.add('hidden');
                 document.getElementById('online-lobby-view').classList.remove('hidden');
                 document.getElementById('lobby-room-code').textContent = code;
                 renderLobbyPlayers(roomData);
                 showToast(`הצטרפת לחדר ${code}!`, '✅');
+
+                if (roomData.status === 'playing') {
+                    startMatchFromRoom(roomData);
+                }
             } catch (err) {
                 console.error('Join room error:', err);
-                showToast('שגיאה בהצטרפות לחדר', '❌');
+                const errCode = err?.code || '';
+                if (errCode.includes('permission-denied')) {
+                    if (statusEl) statusEl.textContent = '❌ חסימת הרשאות ב-Firestore! בדוק Rules ב-Firebase';
+                    showToast('חסימת הרשאות ב-Firestore Rules', '❌');
+                } else {
+                    showToast('שגיאה בהצטרפות לחדר', '❌');
+                }
             }
         }
 
@@ -940,39 +967,42 @@
                 STATE.roomUnsubscribe();
                 STATE.roomUnsubscribe = null;
             }
-            if (!cloudReady || !db) return;
-            STATE.roomUnsubscribe = onSnapshot(getRoomDocRef(code), (snap) => {
-                if (!snap.exists()) return;
-                handleRoomSnapshotData(snap.data());
-            }, (err) => {
-                console.error('Room snapshot error:', err);
-            });
+            if (cloudReady && db) {
+                STATE.roomUnsubscribe = onSnapshot(getRoomDocRef(code), (snap) => {
+                    if (!snap.exists()) return;
+                    handleRoomSnapshotData(snap.data());
+                }, (err) => {
+                    console.warn('Room snapshot error:', err);
+                });
+            }
         }
 
         async function leaveOnlineRoom() {
-            const code = STATE.roomCode;
-            const uid = getActiveUid();
             if (STATE.roomUnsubscribe) {
                 STATE.roomUnsubscribe();
                 STATE.roomUnsubscribe = null;
             }
-            if (code && STATE.roomData && STATE.roomData.players) {
-                delete STATE.roomData.players[uid];
-                if (cloudReady && db && currentUser) {
-                    try {
-                        if (Object.keys(STATE.roomData.players).length === 0) {
-                            await deleteDoc(getRoomDocRef(code));
-                        } else {
-                            await setDoc(getRoomDocRef(code), STATE.roomData);
+            const oldCode = STATE.roomCode;
+            const uid = getActiveUid();
+            if (oldCode && cloudReady && db && currentUser) {
+                try {
+                    const snap = await getDoc(getRoomDocRef(oldCode));
+                    if (snap.exists()) {
+                        const data = snap.data();
+                        if (data.players && data.players[uid]) {
+                            delete data.players[uid];
+                            if (Object.keys(data.players).length === 0) {
+                                await deleteDoc(getRoomDocRef(oldCode));
+                            } else {
+                                await setDoc(getRoomDocRef(oldCode), data);
+                            }
                         }
-                    } catch (e) {}
-                } else {
-                    saveLocalRoom(code, STATE.roomData);
-                }
+                    }
+                } catch (e) {}
             }
             STATE.roomCode = null;
-            STATE.roomData = null;
             STATE.isHost = false;
+            STATE.roomData = null;
             document.getElementById('online-lobby-view').classList.add('hidden');
             document.getElementById('online-entry-view').classList.remove('hidden');
         }
@@ -981,15 +1011,19 @@
             if (!STATE.roomCode) return;
             if (cloudReady && db && currentUser) {
                 try {
-                    await updateDoc(getRoomDocRef(STATE.roomCode), { music: musicPayload });
-                } catch (e) {}
+                    await updateDoc(getRoomDocRef(STATE.roomCode), {
+                        music: musicPayload
+                    });
+                } catch (e) {
+                    console.warn('Sync music error:', e);
+                }
             } else if (STATE.roomData) {
                 STATE.roomData.music = musicPayload;
                 saveLocalRoom(STATE.roomCode, STATE.roomData);
             }
         }
 
-        // --- SHARED ARENA DJ / MUSIC ENGINE ---
+        // --- SHARED ARENA MUSIC / DJ ENGINE ---
         class ArenaMusicEngine {
             constructor() {
                 this.audioEl = new Audio();
@@ -997,129 +1031,95 @@
                 this.audioEl.loop = true;
                 this.volume = 0.5;
                 this.audioEl.volume = this.volume;
-                this.synthInterval = null;
+                this.synthTimer = null;
                 this.step = 0;
                 this.currentSignature = '';
-                this.presets = {
-                    cyber_assault: {
-                        title: '⚡ מתקפת סייבר (Cyber Assault)',
-                        tempo: 138,
-                        bass: [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83],
-                        lead: [440, 0, 523.25, 587.33, 659.25, 587.33, 523.25, 392.00]
-                    },
-                    tank_march: {
-                        title: '🚜 צעדת השריון (Armored March)',
-                        tempo: 112,
-                        bass: [82.41, 82.41, 98.00, 82.41, 110.00, 98.00, 73.42, 82.41],
-                        lead: [329.63, 329.63, 392.00, 329.63, 440.00, 392.00, 293.66, 329.63]
-                    },
-                    night_ops: {
-                        title: '🌙 מבצע לילי (Night Ops Synth)',
-                        tempo: 124,
-                        bass: [98.00, 98.00, 116.54, 130.81, 98.00, 98.00, 146.83, 130.81],
-                        lead: [392.00, 466.16, 523.25, 587.33, 523.25, 466.16, 392.00, 349.23]
-                    }
-                };
             }
 
-            setVolume(val) {
-                this.volume = Math.max(0, Math.min(1, Number(val)));
+            setVolume(v) {
+                this.volume = Math.max(0, Math.min(1, v));
                 this.audioEl.volume = this.volume;
             }
 
-            stopAll(updateUI = true) {
-                if (this.synthInterval) {
-                    clearInterval(this.synthInterval);
-                    this.synthInterval = null;
+            stopLocalPlayback() {
+                if (this.synthTimer) {
+                    clearInterval(this.synthTimer);
+                    this.synthTimer = null;
                 }
                 try {
                     this.audioEl.pause();
-                    this.audioEl.src = '';
+                    this.audioEl.removeAttribute('src');
                 } catch (e) {}
-
                 const ytWrap = document.getElementById('yt-player-wrapper');
                 const ytFrame = document.getElementById('yt-shared-iframe');
                 if (ytWrap) ytWrap.classList.add('hidden');
                 if (ytFrame) ytFrame.src = '';
-
-                if (updateUI) {
-                    this.updateStatusDisplay('ללא מוזיקה (שקט)', '');
-                }
             }
 
-            updateStatusDisplay(title, djName) {
-                const nowEl = document.getElementById('music-now-playing');
-                const djEl = document.getElementById('music-dj-by');
-                const hudLbl = document.getElementById('hud-music-label');
-                if (nowEl) nowEl.textContent = title || 'ללא מוזיקה (שקט)';
-                if (djEl) djEl.textContent = djName ? `נבחר ע"י: ${djName}` : '';
-                if (hudLbl) {
-                    hudLbl.textContent = title && title !== 'ללא מוזיקה (שקט)'
-                        ? title.slice(0, 14) + (title.length > 14 ? '..' : '')
-                        : 'מוזיקה';
-                }
-            }
-
-            startPresetSynth(trackId, djName) {
-                const preset = this.presets[trackId] || this.presets.cyber_assault;
-                this.stopAll(false);
+            startSynthTrack(trackId) {
+                this.stopLocalPlayback();
                 sfx.init();
+                const presets = {
+                    cyber_assault: { tempo: 145, notes: [110, 110, 130.81, 146.83, 110, 164.81, 146.83, 130.81], wave: 'sawtooth' },
+                    tank_march: { tempo: 185, notes: [82.41, 82.41, 98.00, 82.41, 110.00, 98.00, 73.42, 82.41], wave: 'square' },
+                    night_ops: { tempo: 165, notes: [146.83, 174.61, 220.00, 196.00, 146.83, 130.81, 174.61, 164.81], wave: 'triangle' }
+                };
+                const cfg = presets[trackId] || presets.cyber_assault;
                 this.step = 0;
-                const stepMs = (60 / preset.tempo / 2) * 1000;
-
-                this.synthInterval = setInterval(() => {
-                    if (sfx.muted || this.volume <= 0.01) return;
-                    const idx = this.step % preset.bass.length;
-                    const bassFreq = preset.bass[idx];
-                    const leadFreq = preset.lead[idx];
-                    if (bassFreq > 0) sfx.playTone(bassFreq, bassFreq * 0.96, 0.18, 'triangle', 0.14 * this.volume);
-                    if (leadFreq > 0 && this.step % 2 === 0) {
-                        sfx.playTone(leadFreq, leadFreq, 0.14, 'sine', 0.09 * this.volume);
-                    }
+                this.synthTimer = setInterval(() => {
+                    if (sfx.muted || this.volume <= 0.01 || !sfx.ctx) return;
+                    const freq = cfg.notes[this.step % cfg.notes.length];
                     this.step++;
-                }, stepMs);
-
-                this.updateStatusDisplay(preset.title, djName);
+                    sfx.playTone(freq, freq * 0.96, 0.13, cfg.wave, 0.09 * this.volume);
+                }, cfg.tempo);
             }
 
-            startCustomAudio(url, title, djName) {
-                this.stopAll(false);
-                this.audioEl.src = url;
-                this.audioEl.volume = this.volume;
-                this.audioEl.play().catch(() => {
-                    showToast('לחץ על המסך כדי לאפשר השמעת אודיו', '🔊');
-                });
-                this.updateStatusDisplay(`🎶 ${title || 'שיר מותאם אישית'}`, djName);
-            }
-
-            startYouTubeSearchEmbed(query, title, djName) {
-                this.stopAll(false);
-                const ytWrap = document.getElementById('yt-player-wrapper');
-                const ytFrame = document.getElementById('yt-shared-iframe');
-                if (ytWrap && ytFrame) {
-                    ytWrap.classList.remove('hidden');
-                    ytFrame.src = `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(query)}&autoplay=1`;
-                }
-                this.updateStatusDisplay(`🎤 ${title || query}`, djName);
-            }
-
-            applyRoomMusic(musicData) {
-                if (!musicData) return;
-                const sig = `${musicData.mode}_${musicData.trackId}_${musicData.url}_${musicData.updatedAt}`;
+            applyRoomMusic(music) {
+                if (!music) return;
+                const sig = `${music.mode}|${music.trackId}|${music.url}|${music.updatedAt || ''}`;
                 if (sig === this.currentSignature) return;
                 this.currentSignature = sig;
 
-                if (musicData.mode === 'none') {
-                    this.stopAll(true);
-                } else if (musicData.mode === 'preset') {
-                    this.startPresetSynth(musicData.trackId, musicData.dj);
-                    if (musicData.dj) showToast(`🎵 ${musicData.dj} הפעיל מנגינה לכולם!`, '🎵');
-                } else if (musicData.mode === 'url' && musicData.url) {
-                    this.startCustomAudio(musicData.url, musicData.title, musicData.dj);
-                    if (musicData.dj) showToast(`🎶 ${musicData.dj} משדר: ${musicData.title}`, '🎶');
-                } else if (musicData.mode === 'yt_search' && musicData.url) {
-                    this.startYouTubeSearchEmbed(musicData.url, musicData.title, musicData.dj);
-                    if (musicData.dj) showToast(`🎤 ${musicData.dj} משדר: ${musicData.title}`, '🎤');
+                const nowEl = document.getElementById('music-now-playing');
+                const djEl = document.getElementById('music-dj-by');
+                const hudLbl = document.getElementById('hud-music-label');
+
+                if (!music.mode || music.mode === 'none') {
+                    this.stopLocalPlayback();
+                    if (nowEl) nowEl.textContent = 'ללא מוזיקה (שקט)';
+                    if (djEl) djEl.textContent = '';
+                    if (hudLbl) hudLbl.textContent = 'מוזיקה';
+                    return;
+                }
+
+                const presetNames = {
+                    cyber_assault: '⚡ מתקפת סייבר',
+                    tank_march: '🚜 צעדת השריון',
+                    night_ops: '🌙 מבצע לילי'
+                };
+
+                const displayTitle = music.title || presetNames[music.trackId] || 'שיר מתנגן בזירה';
+                if (nowEl) nowEl.textContent = displayTitle;
+                if (djEl) djEl.textContent = music.dj ? `נבחר על ידי: ${music.dj}` : '';
+                if (hudLbl) hudLbl.textContent = displayTitle.slice(0, 14);
+
+                if (music.mode === 'preset') {
+                    this.startSynthTrack(music.trackId);
+                } else if (music.mode === 'url' && music.url) {
+                    this.stopLocalPlayback();
+                    this.audioEl.src = music.url;
+                    this.audioEl.volume = this.volume;
+                    this.audioEl.play().catch(() => {
+                        showToast('לחץ על המסך להפעלת השמע מה-DJ', '🎵');
+                    });
+                } else if (music.mode === 'yt_search' && music.url) {
+                    this.stopLocalPlayback();
+                    const ytWrap = document.getElementById('yt-player-wrapper');
+                    const ytFrame = document.getElementById('yt-shared-iframe');
+                    if (ytWrap && ytFrame) {
+                        ytWrap.classList.remove('hidden');
+                        ytFrame.src = `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(music.url)}&autoplay=1`;
+                    }
                 }
             }
         }
@@ -2715,9 +2715,11 @@
 
         document.getElementById('share-room-btn').addEventListener('click', () => {
             if (!STATE.roomCode) return;
-            const shareText = `בוא לשחק איתי בזירת הטנקים! קוד חדר: ${STATE.roomCode}`;
+            const inviteUrl = new URL(window.location.href);
+            inviteUrl.searchParams.set('room', STATE.roomCode);
+            const shareText = `בוא לשחק איתי בזירת הטנקים! קוד חדר: ${STATE.roomCode}\n${inviteUrl.toString()}`;
             if (navigator.share) {
-                navigator.share({ title: 'זירת הכלים הטקטיים', text: shareText, url: window.location.href }).catch(() => {});
+                navigator.share({ title: 'זירת הכלים הטקטיים', text: `בוא לשחק איתי בזירת הטנקים! קוד חדר: ${STATE.roomCode}`, url: inviteUrl.toString() }).catch(() => {});
             } else {
                 const temp = document.createElement('input');
                 temp.value = shareText;
@@ -2725,7 +2727,7 @@
                 temp.select();
                 document.execCommand('copy');
                 document.body.removeChild(temp);
-                showToast('הזמנה וקוד חדר הועתקו לשיתוף!', '📲');
+                showToast('קישור ישיר לחדר הועתק לשיתוף!', '📲');
             }
         });
 
