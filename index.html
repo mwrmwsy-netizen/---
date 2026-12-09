@@ -1306,6 +1306,20 @@
             });
         }
 
+        function spawnEliminationTaunt(x, y, isFinalKill = true) {
+            const pick = TAUNT_WORDS[Math.floor(Math.random() * TAUNT_WORDS.length)];
+            STATE.floatingTexts.push({
+                x,
+                y: y - 36,
+                vy: -42,
+                text: isFinalKill ? `💀 ${pick.text}` : pick.text,
+                color: pick.color,
+                scale: isFinalKill ? 1.25 : 0.95,
+                life: isFinalKill ? 2.6 : 1.5,
+                maxLife: isFinalKill ? 2.6 : 1.5
+            });
+        }
+
         // --- CANVAS & WORLD CONSTANTS ---
         const canvas = document.getElementById('game-canvas');
         const ctx = canvas.getContext('2d');
@@ -1658,32 +1672,56 @@
             const myUid = getActiveUid();
             const myUnit = STATE.units.find(u => u.isLocalPlayer);
 
+            // Process room-level damage events so hits & kills NEVER get overwritten
+            const events = Array.isArray(roomData.damageEvents) ? roomData.damageEvents : [];
+            for (const ev of events) {
+                if (!ev || !ev.id || STATE.processedHitEvents.has(ev.id)) continue;
+                STATE.processedHitEvents.add(ev.id);
+
+                // If WE were hit by an opponent
+                if (myUnit && myUnit.alive && ev.targetUid === myUid && ev.attackerUid !== myUid) {
+                    myUnit.lives = Math.max(0, myUnit.lives - 1);
+                    myUnit.invulnTimer = 0.4;
+                    spawnParticles(myUnit.x, myUnit.y, myUnit.team === 'blue' ? '#3b82f6' : '#ef4444', 20, 1.15);
+                    spawnShockwave(myUnit.x, myUnit.y, '#fbbf24', 70);
+                    spawnEliminationTaunt(myUnit.x, myUnit.y, myUnit.lives <= 0);
+                    sfx.playHit();
+                    STATE.lastNetSync = 0;
+                    if (myUnit.lives <= 0) {
+                        myUnit.alive = false;
+                        spawnParticles(myUnit.x, myUnit.y, '#f97316', 38, 1.5);
+                        spawnShockwave(myUnit.x, myUnit.y, '#ef4444', 130);
+                        sfx.playEliminate();
+                    }
+                }
+            }
+
             for (const [uid, pData] of Object.entries(roomData.players)) {
                 if (uid === myUid) continue;
                 const unit = STATE.units.find(u => u.uid === uid);
                 if (!unit) continue;
 
-                const newX = typeof pData.x === 'number' ? pData.x : unit.targetX;
-                const newY = typeof pData.y === 'number' ? pData.y : unit.targetY;
+                const newX = typeof pData.x === 'number' ? pData.x : unit.serverX;
+                const newY = typeof pData.y === 'number' ? pData.y : unit.serverY;
                 const nowPerf = performance.now();
 
-                if (unit.lastNetUpdate) {
-                    const elapsed = Math.max(0.03, Math.min(0.35, (nowPerf - unit.lastNetUpdate) / 1000));
-                    const derivedVx = (newX - unit.targetX) / elapsed;
-                    const derivedVy = (newY - unit.targetY) / elapsed;
-                    const reportedVx = typeof pData.vx === 'number' ? pData.vx : derivedVx;
-                    const reportedVy = typeof pData.vy === 'number' ? pData.vy : derivedVy;
-                    unit.vx = reportedVx * 0.75 + derivedVx * 0.25;
-                    unit.vy = reportedVy * 0.75 + derivedVy * 0.25;
-                } else {
-                    unit.vx = pData.vx ?? 0;
-                    unit.vy = pData.vy ?? 0;
+                if (!unit.hasInitialNetPos) {
                     unit.x = newX;
                     unit.y = newY;
+                    unit.serverX = newX;
+                    unit.serverY = newY;
+                    unit.vx = pData.vx || 0;
+                    unit.vy = pData.vy || 0;
+                    unit.angle = pData.angle ?? unit.angle;
+                    unit.turretAngle = pData.turretAngle ?? unit.turretAngle;
+                    unit.hasInitialNetPos = true;
+                } else {
+                    unit.serverX = newX;
+                    unit.serverY = newY;
+                    unit.vx = typeof pData.vx === 'number' ? pData.vx : 0;
+                    unit.vy = typeof pData.vy === 'number' ? pData.vy : 0;
                 }
 
-                unit.targetX = newX;
-                unit.targetY = newY;
                 unit.targetAngle = pData.angle ?? unit.targetAngle;
                 unit.targetTurretAngle = pData.turretAngle ?? unit.targetTurretAngle;
                 unit.lastNetUpdate = nowPerf;
@@ -1711,40 +1749,16 @@
                     unit.muzzleFlash = 0.09;
                 }
 
-                // Apply confirmed hit reported by remote shooter against our local player
-                const hitEvId = pData.lastHitEventId || '';
-                if (hitEvId && !STATE.processedHitEvents.has(hitEvId)) {
-                    STATE.processedHitEvents.add(hitEvId);
-                    if (myUnit && myUnit.alive && pData.lastHitTarget === myUid) {
-                        myUnit.lives = Math.max(0, myUnit.lives - 1);
-                        myUnit.invulnTimer = 0.45;
-                        spawnParticles(myUnit.x, myUnit.y, myUnit.team === 'blue' ? '#3b82f6' : '#ef4444', 18, 1.1);
-                        spawnShockwave(myUnit.x, myUnit.y, '#fbbf24', 65);
-                        sfx.playHit();
-                        STATE.lastNetSync = 0; // Push updated lives immediately
-                        if (myUnit.lives <= 0) {
-                            myUnit.alive = false;
-                            spawnParticles(myUnit.x, myUnit.y, '#f97316', 34, 1.45);
-                            spawnShockwave(myUnit.x, myUnit.y, '#ef4444', 120);
-                            spawnEliminationTaunt(myUnit.x, myUnit.y);
-                            sfx.playEliminate();
-                        }
-                    }
-                }
-
-                // Sync authoritative lives of remote unit (never block final kill)
-                if (typeof pData.lives === 'number') {
-                    const effectiveLives = Math.min(unit.lives, pData.lives);
-                    if (effectiveLives < unit.lives) {
-                        const wasAlive = unit.alive;
-                        unit.lives = effectiveLives;
-                        unit.alive = unit.lives > 0;
-                        if (wasAlive && !unit.alive) {
-                            spawnParticles(unit.x, unit.y, '#f97316', 34, 1.45);
-                            spawnShockwave(unit.x, unit.y, '#ef4444', 120);
-                            spawnEliminationTaunt(unit.x, unit.y);
-                            sfx.playEliminate();
-                        }
+                // Sync remote player's authoritative lives when they lose health or die
+                if (typeof pData.lives === 'number' && pData.lives < unit.lives) {
+                    const wasAlive = unit.alive;
+                    unit.lives = Math.max(0, pData.lives);
+                    unit.alive = unit.lives > 0;
+                    if (wasAlive && !unit.alive) {
+                        spawnParticles(unit.x, unit.y, '#f97316', 38, 1.5);
+                        spawnShockwave(unit.x, unit.y, '#ef4444', 130);
+                        spawnEliminationTaunt(unit.x, unit.y, true);
+                        sfx.playEliminate();
                     }
                 }
             }
@@ -1755,35 +1769,27 @@
             if (unit.recoilOffset > 0) unit.recoilOffset = Math.max(0, unit.recoilOffset - dt * 36);
             if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
-            const timeSincePacket = (performance.now() - (unit.lastNetUpdate || performance.now())) / 1000;
-            // Keep driving smoothly at full velocity between Firestore packets (up to 380ms)
-            const activeVel = timeSincePacket < 0.38;
-            const vx = activeVel ? (unit.vx || 0) : 0;
-            const vy = activeVel ? (unit.vy || 0) : 0;
+            if (!unit.hasInitialNetPos) return;
 
-            if (activeVel && Math.hypot(vx, vy) > 2) {
-                unit.targetX = Math.max(unit.radius + 24, Math.min(WORLD.width - unit.radius - 24, unit.targetX + vx * dt));
-                unit.targetY = Math.max(unit.radius + 24, Math.min(WORLD.height - unit.radius - 24, unit.targetY + vy * dt));
-            }
+            // Advance desired position gently along velocity without over-shooting
+            const packetAge = Math.min(0.18, (performance.now() - (unit.lastNetUpdate || performance.now())) / 1000);
+            const desiredX = (unit.serverX ?? unit.x) + (unit.vx || 0) * packetAge;
+            const desiredY = (unit.serverY ?? unit.y) + (unit.vy || 0) * packetAge;
 
             const prevX = unit.x;
             const prevY = unit.y;
 
-            // Smooth velocity + position tracking so remote tank moves at exact same speed without stops
-            const errX = unit.targetX - unit.x;
-            const errY = unit.targetY - unit.y;
+            const errX = desiredX - unit.x;
+            const errY = desiredY - unit.y;
             const dist = Math.hypot(errX, errY);
 
-            if (dist > 360) {
-                unit.x = unit.targetX;
-                unit.y = unit.targetY;
-            } else {
-                const trackRate = 1 - Math.exp(-16 * dt);
-                const stepX = vx * dt + (errX - vx * dt) * trackRate;
-                const stepY = vy * dt + (errY - vy * dt) * trackRate;
-                if (Math.hypot(stepX, stepY) > 0.05) {
-                    moveWithCollisions(unit, stepX, stepY);
-                }
+            if (dist > 340) {
+                unit.x = desiredX;
+                unit.y = desiredY;
+            } else if (dist > 0.2) {
+                // Smooth exponential glide directly to desired position (zero rubber-banding)
+                const alpha = 1 - Math.exp(-14 * dt);
+                moveWithCollisions(unit, errX * alpha, errY * alpha);
             }
 
             const movedDist = Math.hypot(unit.x - prevX, unit.y - prevY);
@@ -1802,12 +1808,11 @@
                 }
             }
 
-            // Smooth angular interpolation
-            const rotFactor = 1 - Math.exp(-20 * dt);
-            const angleDiff = normalizeAngle(unit.targetAngle - unit.angle);
+            const rotFactor = 1 - Math.exp(-18 * dt);
+            const angleDiff = normalizeAngle((unit.targetAngle ?? unit.angle) - unit.angle);
             unit.angle = normalizeAngle(unit.angle + angleDiff * rotFactor);
 
-            const turretDiff = normalizeAngle(unit.targetTurretAngle - unit.turretAngle);
+            const turretDiff = normalizeAngle((unit.targetTurretAngle ?? unit.turretAngle) - unit.turretAngle);
             unit.turretAngle = normalizeAngle(unit.turretAngle + turretDiff * rotFactor);
         }
 
@@ -1838,19 +1843,6 @@
                 life: 0.36,
                 maxLife: 0.36,
                 color
-            });
-        }
-
-        function spawnEliminationTaunt(x, y) {
-            const pick = TAUNT_WORDS[Math.floor(Math.random() * TAUNT_WORDS.length)];
-            STATE.floatingTexts.push({
-                x,
-                y: y - 24,
-                vy: -58,
-                text: pick.text,
-                color: pick.color,
-                life: 1.55,
-                maxLife: 1.55
             });
         }
 
@@ -2142,20 +2134,31 @@
 
                         if (target.invulnTimer <= 0) {
                             target.lives = Math.max(0, target.lives - 1);
-                            target.invulnTimer = 0.55;
+                            target.invulnTimer = 0.5;
                             spawnParticles(b.x, b.y, target.team === 'blue' ? '#3b82f6' : '#ef4444', 18, 1.1);
                             spawnShockwave(b.x, b.y, '#fbbf24', 65);
                             sfx.playHit();
 
-                            // Broadcast confirmed hit on remote human opponent
+                            // Show floating taunt word ("נוב! 😂", "חלש! 💀", etc.) on hit & kill
+                            spawnEliminationTaunt(target.x, target.y, target.lives <= 0);
+
+                            // Broadcast confirmed hit event to Firestore room so target takes damage reliably
                             if (attacker && attacker.isLocalPlayer && target.isRemote) {
                                 attacker.hitSeq = (attacker.hitSeq || 0) + 1;
-                                attacker.lastHitTarget = target.uid;
-                                attacker.lastHitEventId = `${attacker.uid}_${attacker.hitSeq}_${Date.now()}`;
-                                STATE.lastNetSync = 0; // Force immediate cloud sync
+                                const evId = `${attacker.uid}_${attacker.hitSeq}_${Date.now()}`;
+                                STATE.processedHitEvents.add(evId);
                                 if (cloudReady && db && STATE.roomCode) {
+                                    const existingEvents = Array.isArray(STATE.roomData?.damageEvents)
+                                        ? STATE.roomData.damageEvents.slice(-14)
+                                        : [];
+                                    existingEvents.push({
+                                        id: evId,
+                                        attackerUid: attacker.uid,
+                                        targetUid: target.uid,
+                                        ts: Date.now()
+                                    });
                                     updateDoc(getRoomDocRef(STATE.roomCode), {
-                                        [`players.${target.uid}.lives`]: target.lives
+                                        damageEvents: existingEvents
                                     }).catch(() => {});
                                 }
                             }
@@ -2163,9 +2166,8 @@
                             if (target.lives <= 0) {
                                 target.alive = false;
                                 if (attacker) attacker.stats.kills++;
-                                spawnParticles(target.x, target.y, '#f97316', 34, 1.45);
-                                spawnShockwave(target.x, target.y, '#ef4444', 120);
-                                spawnEliminationTaunt(target.x, target.y);
+                                spawnParticles(target.x, target.y, '#f97316', 36, 1.5);
+                                spawnShockwave(target.x, target.y, '#ef4444', 125);
                                 sfx.playEliminate();
                             }
                         } else {
@@ -2562,15 +2564,18 @@
             // Floating Elimination Taunts ("נוב", "חלש", "פסיכו", "טראיירד מזיע")
             for (const ft of STATE.floatingTexts) {
                 const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
+                const sc = ft.scale || 1;
                 ctx.save();
+                ctx.translate(ft.x, ft.y);
+                ctx.scale(sc, sc);
                 ctx.globalAlpha = Math.max(0, alpha);
-                ctx.font = '900 22px Rubik, sans-serif';
+                ctx.font = '900 26px Rubik, sans-serif';
                 ctx.textAlign = 'center';
-                ctx.lineWidth = 5;
+                ctx.lineWidth = 6;
                 ctx.strokeStyle = '#0f172a';
-                ctx.strokeText(ft.text, ft.x, ft.y);
+                ctx.strokeText(ft.text, 0, 0);
                 ctx.fillStyle = ft.color;
-                ctx.fillText(ft.text, ft.x, ft.y);
+                ctx.fillText(ft.text, 0, 0);
                 ctx.restore();
             }
 
