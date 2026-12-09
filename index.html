@@ -887,7 +887,8 @@
                         lives: 3,
                         shotSeq: 0,
                         hitSeq: 0,
-                        lastHitTarget: ''
+                        lastHitTarget: '',
+                        ts: Date.now()
                     }
                 }
             };
@@ -1006,7 +1007,8 @@
                     lives: 3,
                     shotSeq: 0,
                     hitSeq: 0,
-                    lastHitTarget: ''
+                    lastHitTarget: '',
+                    ts: Date.now()
                 };
 
                 roomData.players = roomData.players || {};
@@ -1654,11 +1656,20 @@
                 const unit = STATE.units.find(u => u.uid === uid);
                 if (!unit) continue;
 
-                // Update authoritative target state & velocity vector
-                unit.targetX = pData.x ?? unit.targetX;
-                unit.targetY = pData.y ?? unit.targetY;
-                unit.vx = pData.vx ?? 0;
-                unit.vy = pData.vy ?? 0;
+                // Estimate packet flight latency to compensate delay (lead prediction)
+                const nowMs = Date.now();
+                const packetAgeSec = pData.ts
+                    ? Math.max(0.03, Math.min(0.22, (nowMs - pData.ts) / 1000))
+                    : 0.075;
+
+                const vx = pData.vx ?? 0;
+                const vy = pData.vy ?? 0;
+
+                // Advance target position forward by packet flight time so there is zero visual lag
+                unit.vx = vx;
+                unit.vy = vy;
+                unit.targetX = (pData.x ?? unit.targetX) + vx * packetAgeSec;
+                unit.targetY = (pData.y ?? unit.targetY) + vy * packetAgeSec;
                 unit.targetAngle = pData.angle ?? unit.targetAngle;
                 unit.targetTurretAngle = pData.turretAngle ?? unit.targetTurretAngle;
                 unit.lastNetUpdate = performance.now();
@@ -1726,11 +1737,11 @@
             if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
             const timeSincePacket = (performance.now() - (unit.lastNetUpdate || performance.now())) / 1000;
-            const activeVel = timeSincePacket < 0.35;
+            const activeVel = timeSincePacket < 0.28;
             const vx = activeVel ? (unit.vx || 0) : 0;
             const vy = activeVel ? (unit.vy || 0) : 0;
 
-            // 1. Advance target anchor continuously along reported velocity
+            // 1. Advance target anchor continuously at full 1:1 speed along reported velocity
             if (Math.hypot(vx, vy) > 1) {
                 unit.targetX = Math.max(unit.radius + 24, Math.min(WORLD.width - unit.radius - 24, unit.targetX + vx * dt));
                 unit.targetY = Math.max(unit.radius + 24, Math.min(WORLD.height - unit.radius - 24, unit.targetY + vy * dt));
@@ -1739,16 +1750,16 @@
             const prevX = unit.x;
             const prevY = unit.y;
 
-            // 2. Drive rendered unit smoothly with velocity + spring correction & wall collisions
+            // 2. Snap tightly to real-time predicted position with high responsiveness
             const errX = unit.targetX - unit.x;
             const errY = unit.targetY - unit.y;
             const dist = Math.hypot(errX, errY);
 
-            if (dist > 300) {
+            if (dist > 260) {
                 unit.x = unit.targetX;
                 unit.y = unit.targetY;
             } else {
-                const springRate = Math.hypot(vx, vy) > 5 ? 11 : 16;
+                const springRate = Math.hypot(vx, vy) > 5 ? 18 : 22;
                 const moveX = (vx + errX * springRate) * dt;
                 const moveY = (vy + errY * springRate) * dt;
                 moveWithCollisions(unit, moveX, moveY);
@@ -1770,8 +1781,8 @@
                 }
             }
 
-            // 3. Smooth frame-rate independent angular interpolation
-            const rotFactor = 1 - Math.exp(-18 * dt);
+            // 3. Fast, crisp angular tracking matching local tank turn responsiveness
+            const rotFactor = 1 - Math.exp(-26 * dt);
             const angleDiff = normalizeAngle(unit.targetAngle - unit.angle);
             unit.angle = normalizeAngle(unit.angle + angleDiff * rotFactor);
 
@@ -2390,23 +2401,37 @@
         function render() {
             const cssW = window.innerWidth;
             const cssH = window.innerHeight;
+            const nowSec = performance.now() * 0.001;
 
-            // Bright tactical grass/stone background outside arena
-            ctx.fillStyle = '#cbd5e1';
+            // Deep emerald-teal perimeter outside arena
+            ctx.fillStyle = '#0f766e';
             ctx.fillRect(0, 0, cssW, cssH);
 
             ctx.save();
             ctx.scale(STATE.camera.zoom, STATE.camera.zoom);
             ctx.translate(-STATE.camera.x, -STATE.camera.y);
 
-            // Arena Courtyard Floor (Bright & High Contrast)
-            ctx.fillStyle = '#f8fafc';
+            // Vibrant Animated Tactical Arena Floor Gradient
+            const floorGrad = ctx.createLinearGradient(0, 0, WORLD.width, WORLD.height);
+            floorGrad.addColorStop(0, '#dbeafe');
+            floorGrad.addColorStop(0.5, '#fef3c7');
+            floorGrad.addColorStop(1, '#fee2e2');
+            ctx.fillStyle = floorGrad;
             ctx.fillRect(0, 0, WORLD.width, WORLD.height);
 
-            // Subtle Grid Tiles
-            ctx.strokeStyle = '#e2e8f0';
-            ctx.lineWidth = 1.5;
+            // Alternating Stylized Floor Tiles
             const tileSize = 100;
+            for (let gx = 0; gx < WORLD.width; gx += tileSize) {
+                for (let gy = 0; gy < WORLD.height; gy += tileSize) {
+                    const isEven = ((gx / tileSize) + (gy / tileSize)) % 2 === 0;
+                    ctx.fillStyle = isEven ? 'rgba(255, 255, 255, 0.34)' : 'rgba(148, 163, 184, 0.12)';
+                    ctx.fillRect(gx + 3, gy + 3, tileSize - 6, tileSize - 6);
+                }
+            }
+
+            // Grid Lines
+            ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
+            ctx.lineWidth = 1.5;
             for (let gx = 0; gx <= WORLD.width; gx += tileSize) {
                 ctx.beginPath();
                 ctx.moveTo(gx, 0);
@@ -2420,32 +2445,48 @@
                 ctx.stroke();
             }
 
-            // Blue & Red Team Base Carpets
-            ctx.fillStyle = 'rgba(59, 130, 246, 0.12)';
+            // Animated Pulsing Blue & Red Team Base Zones
+            const basePulse = 0.16 + Math.sin(nowSec * 3.2) * 0.05;
+            ctx.fillStyle = `rgba(37, 99, 235, ${basePulse})`;
             ctx.beginPath();
             ctx.roundRect(30, 120, 340, WORLD.height - 240, 28);
             ctx.fill();
-            ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
-            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#2563eb';
+            ctx.lineWidth = 3.5;
             ctx.stroke();
 
-            ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+            ctx.fillStyle = `rgba(220, 38, 38, ${basePulse})`;
             ctx.beginPath();
             ctx.roundRect(WORLD.width - 370, 120, 340, WORLD.height - 240, 28);
             ctx.fill();
-            ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
-            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#dc2626';
+            ctx.lineWidth = 3.5;
             ctx.stroke();
 
-            // Center Arena Ring
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-            ctx.lineWidth = 4;
+            // Rotating Center Arena Tactical Ring
+            ctx.save();
+            ctx.translate(WORLD.width / 2, WORLD.height / 2);
+            ctx.rotate(nowSec * 0.35);
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
+            ctx.lineWidth = 5;
+            ctx.setLineDash([28, 18]);
             ctx.beginPath();
-            ctx.arc(WORLD.width / 2, WORLD.height / 2, 165, 0, Math.PI * 2);
+            ctx.arc(0, 0, 170, 0, Math.PI * 2);
             ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.rotate(-nowSec * 0.7);
+            ctx.strokeStyle = 'rgba(59, 130, 246, 0.5)';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([14, 14]);
+            ctx.beginPath();
+            ctx.arc(0, 0, 120, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
 
             // Outer Arena Border Wall
-            ctx.strokeStyle = '#475569';
+            ctx.strokeStyle = '#1e293b';
             ctx.lineWidth = 18;
             ctx.strokeRect(9, 9, WORLD.width - 18, WORLD.height - 18);
 
@@ -2702,9 +2743,9 @@
             if (!localUnit) return;
 
             const isMoving = Math.hypot(localUnit.vx || 0, localUnit.vy || 0) > 5;
-            const angleChanged = Math.abs(normalizeAngle(localUnit.angle - STATE.lastSentAngle)) > 0.18;
+            const angleChanged = Math.abs(normalizeAngle(localUnit.angle - STATE.lastSentAngle)) > 0.14;
             const stateTransition = (isMoving !== STATE.lastSentMoving) || angleChanged;
-            const minInterval = stateTransition ? 25 : 48;
+            const minInterval = stateTransition ? 16 : 28;
 
             if (now - STATE.lastNetSync < minInterval) return;
 
@@ -2712,6 +2753,7 @@
             STATE.lastSentMoving = isMoving;
             STATE.lastSentAngle = localUnit.angle;
             const uid = getActiveUid();
+            const sendTs = Date.now();
 
             if (cloudReady && db) {
                 STATE.netSyncInFlight = true;
@@ -2726,7 +2768,8 @@
                         [`players.${uid}.lives`]: localUnit.lives,
                         [`players.${uid}.shotSeq`]: localUnit.shotSeq || 0,
                         [`players.${uid}.hitSeq`]: localUnit.hitSeq || 0,
-                        [`players.${uid}.lastHitTarget`]: localUnit.lastHitTarget || ''
+                        [`players.${uid}.lastHitTarget`]: localUnit.lastHitTarget || '',
+                        [`players.${uid}.ts`]: sendTs
                     });
                 } catch (e) {
                 } finally {
@@ -2743,7 +2786,8 @@
                     lives: localUnit.lives,
                     shotSeq: localUnit.shotSeq || 0,
                     hitSeq: localUnit.hitSeq || 0,
-                    lastHitTarget: localUnit.lastHitTarget || ''
+                    lastHitTarget: localUnit.lastHitTarget || '',
+                    ts: sendTs
                 });
                 saveLocalRoom(STATE.roomCode, STATE.roomData);
             }
