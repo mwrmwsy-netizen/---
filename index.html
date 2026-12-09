@@ -106,6 +106,20 @@
 </head>
 <body class="text-slate-100">
 
+    <!-- Live Update Available Banner ("עדכן עכשיו") -->
+    <div id="update-banner" class="hidden fixed top-3 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto z-[80] bg-gradient-to-r from-emerald-600 to-teal-600 border-2 border-emerald-200/80 text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center justify-between gap-3 animate-pop">
+        <div class="flex items-center gap-2.5 text-right">
+            <span class="text-2xl animate-bounce">🚀</span>
+            <div>
+                <div class="text-xs sm:text-sm font-black">גרסה חדשה עלתה לאתר!</div>
+                <div id="update-version-label" class="text-[11px] text-emerald-100 font-semibold">עדכון חדש זמין למשחק</div>
+            </div>
+        </div>
+        <button id="apply-update-btn" class="px-4 py-2 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 font-black text-xs sm:text-sm shadow-md whitespace-nowrap active:scale-95 transition">
+            עדכן עכשיו 🔄
+        </button>
+    </div>
+
     <!-- Toast Notification Banner (No alert() used) -->
     <div id="toast-banner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[70] bg-slate-800/95 border border-blue-400/50 text-white px-4 py-2 rounded-full shadow-2xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all">
         <span id="toast-icon">ℹ️</span>
@@ -588,6 +602,7 @@
                         if (user) {
                             const statusEl = document.getElementById('online-status-msg');
                             if (statusEl) statusEl.textContent = 'מחובר לשרת המשחקים המקוון ✅';
+                            initLiveUpdateWatcher();
                         }
                     });
                 } else {
@@ -599,6 +614,83 @@
             }
         }
         initFirebase();
+
+        // --- LIVE APP UPDATE DETECTOR ("עדכן עכשיו") ---
+        const APP_BUILD_VERSION = 'v1.8.0-HD';
+        let initialPageSignature = null;
+        let updateBannerShown = false;
+
+        function triggerUpdateBanner(versionLabel = '') {
+            if (updateBannerShown) return;
+            updateBannerShown = true;
+            const banner = document.getElementById('update-banner');
+            const labelEl = document.getElementById('update-version-label');
+            if (labelEl && versionLabel) {
+                labelEl.textContent = `גרסה ${versionLabel} מוכנה להפעלה`;
+            }
+            if (banner) banner.classList.remove('hidden');
+        }
+
+        function performHardUpdateReload() {
+            const url = new URL(window.location.href);
+            url.searchParams.set('v', Date.now().toString());
+            window.location.replace(url.toString());
+        }
+
+        document.getElementById('apply-update-btn').addEventListener('click', performHardUpdateReload);
+
+        // 1) Watch Firestore global release metadata + BroadcastChannel for instant push updates
+        async function initLiveUpdateWatcher() {
+            if (!db || !currentUser) return;
+            try {
+                const metaRef = doc(db, 'artifacts', appId, 'public', 'data', 'meta', 'release');
+                const snap = await getDoc(metaRef);
+                if (!snap.exists()) {
+                    await setDoc(metaRef, { version: APP_BUILD_VERSION, updatedAt: Date.now() });
+                } else {
+                    const remoteVer = snap.data().version;
+                    if (remoteVer && remoteVer !== APP_BUILD_VERSION) {
+                        // A newer build was deployed! Update the release doc or alert older clients
+                        await setDoc(metaRef, { version: APP_BUILD_VERSION, updatedAt: Date.now() });
+                    }
+                }
+
+                onSnapshot(metaRef, (docSnap) => {
+                    if (!docSnap.exists()) return;
+                    const data = docSnap.data();
+                    if (data.version && data.version !== APP_BUILD_VERSION) {
+                        triggerUpdateBanner(data.version);
+                    }
+                });
+            } catch (e) {
+                // Ignore transient metadata permission/network issues
+            }
+        }
+
+        // 2) Poll deployed HTML signature when user returns to tab or every 25s (catches any new upload to hosting)
+        async function checkForNewDeployment() {
+            try {
+                if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+                const res = await fetch(window.location.pathname + '?_chk=' + Date.now(), { cache: 'no-store' });
+                if (!res.ok) return;
+                const text = await res.text();
+                const match = text.match(/APP_BUILD_VERSION\s*=\s*['"]([^'"]+)['"]/);
+                const fetchedSig = match ? match[1] : String(text.length);
+
+                if (initialPageSignature === null) {
+                    initialPageSignature = fetchedSig;
+                } else if (fetchedSig !== initialPageSignature) {
+                    triggerUpdateBanner(match ? match[1] : 'חדשה');
+                }
+            } catch (e) {
+                // Ignore offline or sandboxed iframe fetch restrictions
+            }
+        }
+        checkForNewDeployment();
+        setInterval(checkForNewDeployment, 25000);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkForNewDeployment();
+        });
 
         // --- TOAST HELPER ---
         let toastTimeout = null;
@@ -954,16 +1046,22 @@
             shockwaves: [],
             floatingCallouts: [],
             walls: [],
-            camera: { x: 0, y: 0, shake: 0 },
+            camera: { x: 0, y: 0, zoom: 0.72, dpr: 1 },
             lastTime: 0,
             lastNetSync: 0,
             lastBroadcastMatchId: null
         };
 
         function resizeCanvas() {
-            canvas.width = window.innerWidth;
-            canvas.height = window.innerHeight;
-            STATE.camera.zoom = window.innerWidth < 768 ? 0.66 : 0.82;
+            const dpr = Math.min(window.devicePixelRatio || 1, 3);
+            const cssW = window.innerWidth;
+            const cssH = window.innerHeight;
+            canvas.width = Math.round(cssW * dpr);
+            canvas.height = Math.round(cssH * dpr);
+            canvas.style.width = cssW + 'px';
+            canvas.style.height = cssH + 'px';
+            STATE.camera.dpr = dpr;
+            STATE.camera.zoom = cssW < 768 ? 0.68 : 0.84;
         }
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
@@ -1758,9 +1856,10 @@
 
             const localPlayer = STATE.units.find(u => u.isLocalPlayer);
             if (localPlayer) {
-                const zoom = STATE.camera.zoom || 0.7;
-                const viewW = canvas.width / zoom;
-                const viewH = canvas.height / zoom;
+                const zoom = STATE.camera.zoom || 0.72;
+                const dpr = STATE.camera.dpr || 1;
+                const viewW = (canvas.width / dpr) / zoom;
+                const viewH = (canvas.height / dpr) / zoom;
                 STATE.camera.x += (localPlayer.x - viewW / 2 - STATE.camera.x) * Math.min(1, dt * 7);
                 STATE.camera.y += (localPlayer.y - viewH / 2 - STATE.camera.y) * Math.min(1, dt * 7);
                 STATE.camera.x = Math.max(-80, Math.min(WORLD.width - viewW + 80, STATE.camera.x));
@@ -1879,12 +1978,21 @@
         }
 
         function render() {
-            const zoom = STATE.camera.zoom || 0.7;
+            const zoom = STATE.camera.zoom || 0.72;
+            const dpr = STATE.camera.dpr || 1;
             const nowTime = performance.now();
+
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+
+            const logicalW = canvas.width / dpr;
+            const logicalH = canvas.height / dpr;
 
             // Vibrant Lush Grass Border outside Arena
             ctx.fillStyle = '#86efac';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillRect(0, 0, logicalW, logicalH);
 
             ctx.save();
             ctx.scale(zoom, zoom);
@@ -2190,6 +2298,7 @@
                 ctx.restore();
             }
 
+            ctx.restore();
             ctx.restore();
         }
 
@@ -2642,9 +2751,12 @@
 
             const localPlayer = STATE.units.find(u => u.isLocalPlayer) || STATE.units[0];
             if (localPlayer) {
-                const zoom = STATE.camera.zoom || 0.7;
-                STATE.camera.x = localPlayer.x - (canvas.width / zoom) / 2;
-                STATE.camera.y = localPlayer.y - (canvas.height / zoom) / 2;
+                const zoom = STATE.camera.zoom || 0.72;
+                const dpr = STATE.camera.dpr || 1;
+                const viewW = (canvas.width / dpr) / zoom;
+                const viewH = (canvas.height / dpr) / zoom;
+                STATE.camera.x = localPlayer.x - viewW / 2;
+                STATE.camera.y = localPlayer.y - viewH / 2;
             }
 
             updateHUD();
