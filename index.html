@@ -591,132 +591,112 @@
         import { getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // --- FIREBASE INITIALIZATION ---
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'tactical-topdown-arena';
+        const DEFAULT_FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAloyopYkrAcHP_saeREGBwdpWkeCUH1EE",
+            authDomain: "mormusai-7c8ef.firebaseapp.com",
+            projectId: "mormusai-7c8ef",
+            storageBucket: "mormusai-7c8ef.firebasestorage.app",
+            messagingSenderId: "575942842341",
+            appId: "1:575942842341:web:5410ee6c95ab2f2f39010c",
+            measurementId: "G-0CFTJQ9VVE"
+        };
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'mormusai-tactical-arena';
         let db = null;
         let auth = null;
         let currentUser = null;
+        let cloudReady = false;
+        const localSessionUid = 'local_' + Math.random().toString(36).slice(2, 10);
+
+        const localRoomChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('tactical_arena_rooms_v1') : null;
+        const localRoomsStore = new Map();
+
+        function getActiveUid() {
+            return (currentUser && currentUser.uid) ? currentUser.uid : localSessionUid;
+        }
 
         async function initFirebase() {
+            const statusEl = document.getElementById('online-status-msg');
             try {
-                if (typeof __firebase_config !== 'undefined') {
-                    const firebaseConfig = JSON.parse(__firebase_config);
-                    const app = initializeApp(firebaseConfig);
-                    db = getFirestore(app);
-                    auth = getAuth(app);
+                const firebaseConfig = (typeof __firebase_config !== 'undefined' && __firebase_config)
+                    ? (typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config)
+                    : DEFAULT_FIREBASE_CONFIG;
 
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await signInWithCustomToken(auth, __initial_auth_token);
-                    } else {
-                        await signInAnonymously(auth);
-                    }
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
 
-                    onAuthStateChanged(auth, (user) => {
-                        currentUser = user;
-                        if (user) {
-                            const statusEl = document.getElementById('online-status-msg');
-                            if (statusEl) statusEl.textContent = 'מחובר לשרת המשחקים המקוון ✅';
-                            initLiveUpdateWatcher();
-                        }
-                    });
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
                 } else {
-                    document.getElementById('online-status-msg').textContent = 'מצב לא מקוון (שרת ענן לא מוגדר)';
+                    await signInAnonymously(auth);
                 }
+
+                onAuthStateChanged(auth, (user) => {
+                    currentUser = user;
+                    if (user) {
+                        cloudReady = true;
+                        if (statusEl) statusEl.textContent = 'מחובר לענן mormusai ✅ (מוכן למשחק עם חברים)';
+                        initLiveUpdateWatcher();
+                    }
+                });
             } catch (err) {
                 console.error('Firebase Init Error:', err);
-                document.getElementById('online-status-msg').textContent = 'שגיאת חיבור לשרת המקוון';
+                cloudReady = false;
+                if (statusEl) statusEl.textContent = 'שגיאת חיבור לענן — ודא ש-Anonymous Auth ו-Firestore מופעלים';
             }
         }
         initFirebase();
 
-        // --- LIVE APP UPDATE DETECTOR ("עדכן עכשיו") ---
-        const APP_BUILD_VERSION = 'v1.9.0-CleanHUD';
-        let initialPageSignature = null;
-        let updateBannerShown = false;
+        // --- LIVE APP UPDATE NOTIFIER ("עדכן עכשיו") ---
+        const APP_VERSION = 'v2.9-online-instant';
+        let latestKnownServerVersion = APP_VERSION;
 
-        function triggerUpdateBanner(versionLabel = '') {
-            if (updateBannerShown) return;
-            updateBannerShown = true;
+        function showUpdateAvailableBanner(newVersionLabel) {
             const banner = document.getElementById('update-banner');
             const labelEl = document.getElementById('update-version-label');
-            if (labelEl && versionLabel) {
-                labelEl.textContent = `גרסה ${versionLabel} מוכנה להפעלה`;
+            if (labelEl && newVersionLabel) {
+                labelEl.textContent = `גרסה ${newVersionLabel} מוכנה להפעלה`;
             }
             if (banner) banner.classList.remove('hidden');
         }
 
-        function performHardUpdateReload() {
+        function initLiveUpdateWatcher() {
+            if (!db || !currentUser) return;
+            try {
+                const versionDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'meta', 'app_version');
+                onSnapshot(versionDocRef, (snap) => {
+                    if (snap.exists()) {
+                        const data = snap.data();
+                        if (data.version && data.version !== latestKnownServerVersion) {
+                            latestKnownServerVersion = data.version;
+                            showUpdateAvailableBanner(data.version);
+                        }
+                    } else {
+                        setDoc(versionDocRef, { version: APP_VERSION, updatedAt: Date.now() }).catch(() => {});
+                    }
+                }, () => {});
+            } catch (e) {}
+        }
+
+        document.getElementById('apply-update-btn').addEventListener('click', () => {
             const url = new URL(window.location.href);
             url.searchParams.set('v', Date.now().toString());
             window.location.replace(url.toString());
-        }
-
-        document.getElementById('apply-update-btn').addEventListener('click', performHardUpdateReload);
-
-        // 1) Watch Firestore global release metadata + BroadcastChannel for instant push updates
-        async function initLiveUpdateWatcher() {
-            if (!db || !currentUser) return;
-            try {
-                const metaRef = doc(db, 'artifacts', appId, 'public', 'data', 'meta', 'release');
-                const snap = await getDoc(metaRef);
-                if (!snap.exists()) {
-                    await setDoc(metaRef, { version: APP_BUILD_VERSION, updatedAt: Date.now() });
-                } else {
-                    const remoteVer = snap.data().version;
-                    if (remoteVer && remoteVer !== APP_BUILD_VERSION) {
-                        // A newer build was deployed! Update the release doc or alert older clients
-                        await setDoc(metaRef, { version: APP_BUILD_VERSION, updatedAt: Date.now() });
-                    }
-                }
-
-                onSnapshot(metaRef, (docSnap) => {
-                    if (!docSnap.exists()) return;
-                    const data = docSnap.data();
-                    if (data.version && data.version !== APP_BUILD_VERSION) {
-                        triggerUpdateBanner(data.version);
-                    }
-                });
-            } catch (e) {
-                // Ignore transient metadata permission/network issues
-            }
-        }
-
-        // 2) Poll deployed HTML signature when user returns to tab or every 25s (catches any new upload to hosting)
-        async function checkForNewDeployment() {
-            try {
-                if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
-                const res = await fetch(window.location.pathname + '?_chk=' + Date.now(), { cache: 'no-store' });
-                if (!res.ok) return;
-                const text = await res.text();
-                const match = text.match(/APP_BUILD_VERSION\s*=\s*['"]([^'"]+)['"]/);
-                const fetchedSig = match ? match[1] : String(text.length);
-
-                if (initialPageSignature === null) {
-                    initialPageSignature = fetchedSig;
-                } else if (fetchedSig !== initialPageSignature) {
-                    triggerUpdateBanner(match ? match[1] : 'חדשה');
-                }
-            } catch (e) {
-                // Ignore offline or sandboxed iframe fetch restrictions
-            }
-        }
-        checkForNewDeployment();
-        setInterval(checkForNewDeployment, 25000);
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') checkForNewDeployment();
         });
 
-        // --- TOAST HELPER ---
+        // --- TOAST NOTIFICATIONS ---
         let toastTimeout = null;
         function showToast(msg, icon = 'ℹ️') {
             const banner = document.getElementById('toast-banner');
-            document.getElementById('toast-text').textContent = msg;
             document.getElementById('toast-icon').textContent = icon;
+            document.getElementById('toast-text').textContent = msg;
             banner.classList.remove('hidden');
             clearTimeout(toastTimeout);
             toastTimeout = setTimeout(() => banner.classList.add('hidden'), 2800);
         }
 
-        // --- SOUND SYNTHESIZER (Web Audio API) ---
+        // --- SOUND SYNTHESIZER ---
         class SoundFX {
             constructor() {
                 this.ctx = null;
@@ -724,736 +704,701 @@
             }
             init() {
                 if (!this.ctx) {
-                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
                 }
-                if (this.ctx.state === 'suspended') {
-                    this.ctx.resume();
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
                 }
             }
             toggleMute() {
                 this.muted = !this.muted;
                 return this.muted;
             }
-            playShoot() {
+            playTone(freq, endFreq, duration, type = 'sawtooth', vol = 0.14) {
                 if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
                 const osc = this.ctx.createOscillator();
                 const gain = this.ctx.createGain();
-                osc.type = 'triangle';
-                osc.frequency.setValueAtTime(540, this.ctx.currentTime);
-                osc.frequency.exponentialRampToValueAtTime(115, this.ctx.currentTime + 0.085);
-                gain.gain.setValueAtTime(0.14, this.ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.005, this.ctx.currentTime + 0.085);
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, now);
+                osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+                gain.gain.setValueAtTime(vol, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
                 osc.connect(gain);
                 gain.connect(this.ctx.destination);
-                osc.start();
-                osc.stop(this.ctx.currentTime + 0.085);
+                osc.start(now);
+                osc.stop(now + duration);
             }
-            playReloadTick() {
-                if (this.muted || !this.ctx) return;
-                const osc = this.ctx.createOscillator();
-                const gain = this.ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(720, this.ctx.currentTime);
-                osc.frequency.exponentialRampToValueAtTime(980, this.ctx.currentTime + 0.045);
-                gain.gain.setValueAtTime(0.08, this.ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.002, this.ctx.currentTime + 0.045);
-                osc.connect(gain);
-                gain.connect(this.ctx.destination);
-                osc.start();
-                osc.stop(this.ctx.currentTime + 0.045);
-            }
-            playEmptyClick() {
-                if (this.muted || !this.ctx) return;
-                const osc = this.ctx.createOscillator();
-                const gain = this.ctx.createGain();
-                osc.type = 'square';
-                osc.frequency.setValueAtTime(160, this.ctx.currentTime);
-                gain.gain.setValueAtTime(0.06, this.ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.002, this.ctx.currentTime + 0.03);
-                osc.connect(gain);
-                gain.connect(this.ctx.destination);
-                osc.start();
-                osc.stop(this.ctx.currentTime + 0.03);
-            }
-            playHit() {
-                if (this.muted || !this.ctx) return;
-                const osc = this.ctx.createOscillator();
-                const gain = this.ctx.createGain();
-                osc.type = 'sawtooth';
-                osc.frequency.setValueAtTime(190, this.ctx.currentTime);
-                osc.frequency.exponentialRampToValueAtTime(55, this.ctx.currentTime + 0.14);
-                gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.005, this.ctx.currentTime + 0.14);
-                osc.connect(gain);
-                gain.connect(this.ctx.destination);
-                osc.start();
-                osc.stop(this.ctx.currentTime + 0.14);
-            }
-            playEliminate() {
-                if (this.muted || !this.ctx) return;
-                const osc = this.ctx.createOscillator();
-                const gain = this.ctx.createGain();
-                osc.type = 'square';
-                osc.frequency.setValueAtTime(260, this.ctx.currentTime);
-                osc.frequency.exponentialRampToValueAtTime(42, this.ctx.currentTime + 0.36);
-                gain.gain.setValueAtTime(0.24, this.ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.005, this.ctx.currentTime + 0.36);
-                osc.connect(gain);
-                gain.connect(this.ctx.destination);
-                osc.start();
-                osc.stop(this.ctx.currentTime + 0.36);
-            }
+            playShoot() { this.playTone(460, 110, 0.12, 'sawtooth', 0.12); }
+            playHit() { this.playTone(210, 55, 0.18, 'square', 0.16); }
+            playEliminate() { this.playTone(300, 38, 0.42, 'sawtooth', 0.22); }
+            playReloadTick() { this.playTone(620, 880, 0.06, 'sine', 0.08); }
+            playEmptyClick() { this.playTone(180, 140, 0.05, 'triangle', 0.1); }
             playVictory() {
                 if (this.muted || !this.ctx) return;
-                const notes = [440, 554, 659, 880];
-                notes.forEach((freq, idx) => {
-                    const osc = this.ctx.createOscillator();
-                    const gain = this.ctx.createGain();
-                    osc.type = 'triangle';
-                    const t = this.ctx.currentTime + idx * 0.11;
-                    osc.frequency.setValueAtTime(freq, t);
-                    gain.gain.setValueAtTime(0.16, t);
-                    gain.gain.exponentialRampToValueAtTime(0.005, t + 0.25);
-                    osc.connect(gain);
-                    gain.connect(this.ctx.destination);
-                    osc.start(t);
-                    osc.stop(t + 0.25);
+                [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+                    setTimeout(() => this.playTone(f, f * 1.02, 0.22, 'triangle', 0.14), idx * 110);
                 });
             }
         }
         const sfx = new SoundFX();
 
+        // --- ONLINE ROOMS & REAL-TIME SYNC ---
+        function getRoomDocRef(code) {
+            return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
+        }
+
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let res = '';
+            for (let i = 0; i < 4; i++) {
+                res += chars[Math.floor(Math.random() * chars.length)];
+            }
+            return res;
+        }
+
+        function saveLocalRoom(code, data) {
+            const copy = JSON.parse(JSON.stringify(data));
+            localRoomsStore.set(code, copy);
+            try {
+                if (localRoomChannel) {
+                    localRoomChannel.postMessage({ type: 'room_update', code, data: copy });
+                }
+            } catch (e) {}
+        }
+
+        function loadLocalRoom(code) {
+            return localRoomsStore.get(code) || null;
+        }
+
+        if (localRoomChannel) {
+            localRoomChannel.onmessage = (ev) => {
+                if (ev.data && ev.data.type === 'room_update' && ev.data.code) {
+                    localRoomsStore.set(ev.data.code, ev.data.data);
+                    if (STATE.roomCode === ev.data.code) {
+                        handleRoomSnapshotData(ev.data.data);
+                    }
+                }
+            };
+        }
+
+        function handleRoomSnapshotData(data) {
+            if (!data) return;
+            STATE.roomData = data;
+            if (data.music) {
+                musicEngine.applyRoomMusic(data.music);
+            }
+            if (data.status === 'lobby') {
+                renderLobbyPlayers(data);
+            } else if (data.status === 'playing' && STATE.screen !== 'playing') {
+                startMatchFromRoom(data);
+            } else if (data.status === 'playing' && STATE.screen === 'playing') {
+                syncRemotePlayersFromRoom(data);
+            }
+        }
+
+        async function createOnlineRoom() {
+            const statusEl = document.getElementById('online-status-msg');
+            const createBtn = document.getElementById('create-room-btn');
+            const playerName = (document.getElementById('player-name-input').value || 'מפקד_1').trim();
+            const uid = getActiveUid();
+
+            if (createBtn) {
+                createBtn.disabled = true;
+                createBtn.textContent = 'יוצר חדר... ⏳';
+            }
+
+            const code = generateRoomCode();
+            const initialRoom = {
+                code,
+                hostId: uid,
+                status: 'lobby',
+                fillBots: true,
+                createdAt: Date.now(),
+                music: { mode: 'none', trackId: '', title: '', url: '', dj: '', updatedAt: Date.now() },
+                players: {
+                    [uid]: {
+                        uid,
+                        name: playerName,
+                        team: 'blue',
+                        ready: true,
+                        x: 240,
+                        y: 650,
+                        angle: 0,
+                        turretAngle: 0,
+                        lives: 3
+                    }
+                }
+            };
+
+            try {
+                if (cloudReady && db && currentUser) {
+                    await Promise.race([
+                        setDoc(getRoomDocRef(code), initialRoom),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
+                    ]);
+                    STATE.roomCode = code;
+                    STATE.isHost = true;
+                    STATE.roomData = initialRoom;
+                    subscribeToRoom(code);
+                } else {
+                    throw new Error('local_fallback');
+                }
+            } catch (err) {
+                cloudReady = false;
+                saveLocalRoom(code, initialRoom);
+                STATE.roomCode = code;
+                STATE.isHost = true;
+                STATE.roomData = initialRoom;
+                if (statusEl) statusEl.textContent = 'חדר פעיל מוכן ✅ (שתף את הקוד עם חברים)';
+            } finally {
+                if (createBtn) {
+                    createBtn.disabled = false;
+                    createBtn.textContent = '➕ צור חדר חדש לחברים';
+                }
+            }
+
+            document.getElementById('online-entry-view').classList.add('hidden');
+            document.getElementById('online-lobby-view').classList.remove('hidden');
+            document.getElementById('lobby-room-code').textContent = code;
+            renderLobbyPlayers(STATE.roomData);
+            showToast(`חדר ${code} נוצר בהצלחה!`, '🎮');
+        }
+
+        async function joinOnlineRoom(rawCode) {
+            const code = (rawCode || '').trim().toUpperCase();
+            if (code.length < 4) {
+                showToast('הזן קוד חדר בן 4 תווים', '⚠️');
+                return;
+            }
+            const playerName = (document.getElementById('player-name-input').value || 'לוחם').trim();
+            const uid = getActiveUid();
+
+            try {
+                let roomData = null;
+                if (cloudReady && db && currentUser) {
+                    const snap = await getDoc(getRoomDocRef(code));
+                    if (snap.exists()) {
+                        roomData = snap.data();
+                    }
+                }
+                if (!roomData) {
+                    roomData = loadLocalRoom(code);
+                }
+
+                if (!roomData) {
+                    showToast('חדר לא נמצא — בדוק את הקוד ונסה שוב', '❌');
+                    return;
+                }
+
+                const existingPlayers = Object.values(roomData.players || {});
+                const blueCount = existingPlayers.filter(p => p.team === 'blue').length;
+                const redCount = existingPlayers.filter(p => p.team === 'red').length;
+                const assignedTeam = blueCount <= redCount ? 'blue' : 'red';
+
+                const playerObj = {
+                    uid,
+                    name: playerName,
+                    team: assignedTeam,
+                    ready: true,
+                    x: assignedTeam === 'blue' ? 240 : 1760,
+                    y: 650,
+                    angle: assignedTeam === 'blue' ? 0 : Math.PI,
+                    turretAngle: assignedTeam === 'blue' ? 0 : Math.PI,
+                    lives: 3
+                };
+
+                if (cloudReady && db && currentUser) {
+                    await updateDoc(getRoomDocRef(code), {
+                        [`players.${uid}`]: playerObj
+                    });
+                    STATE.roomCode = code;
+                    STATE.isHost = roomData.hostId === uid;
+                    subscribeToRoom(code);
+                } else {
+                    roomData.players[uid] = playerObj;
+                    saveLocalRoom(code, roomData);
+                    STATE.roomCode = code;
+                    STATE.isHost = roomData.hostId === uid;
+                    STATE.roomData = roomData;
+                }
+
+                document.getElementById('online-entry-view').classList.add('hidden');
+                document.getElementById('online-lobby-view').classList.remove('hidden');
+                document.getElementById('lobby-room-code').textContent = code;
+                renderLobbyPlayers(roomData);
+                showToast(`הצטרפת לחדר ${code}!`, '✅');
+            } catch (err) {
+                console.error('Join room error:', err);
+                showToast('שגיאה בהצטרפות לחדר', '❌');
+            }
+        }
+
+        function subscribeToRoom(code) {
+            if (STATE.roomUnsubscribe) {
+                STATE.roomUnsubscribe();
+                STATE.roomUnsubscribe = null;
+            }
+            if (!cloudReady || !db) return;
+            STATE.roomUnsubscribe = onSnapshot(getRoomDocRef(code), (snap) => {
+                if (!snap.exists()) return;
+                handleRoomSnapshotData(snap.data());
+            }, (err) => {
+                console.error('Room snapshot error:', err);
+            });
+        }
+
+        async function leaveOnlineRoom() {
+            const code = STATE.roomCode;
+            const uid = getActiveUid();
+            if (STATE.roomUnsubscribe) {
+                STATE.roomUnsubscribe();
+                STATE.roomUnsubscribe = null;
+            }
+            if (code && STATE.roomData && STATE.roomData.players) {
+                delete STATE.roomData.players[uid];
+                if (cloudReady && db && currentUser) {
+                    try {
+                        if (Object.keys(STATE.roomData.players).length === 0) {
+                            await deleteDoc(getRoomDocRef(code));
+                        } else {
+                            await setDoc(getRoomDocRef(code), STATE.roomData);
+                        }
+                    } catch (e) {}
+                } else {
+                    saveLocalRoom(code, STATE.roomData);
+                }
+            }
+            STATE.roomCode = null;
+            STATE.roomData = null;
+            STATE.isHost = false;
+            document.getElementById('online-lobby-view').classList.add('hidden');
+            document.getElementById('online-entry-view').classList.remove('hidden');
+        }
+
+        async function syncMusicToRoom(musicPayload) {
+            if (!STATE.roomCode) return;
+            if (cloudReady && db && currentUser) {
+                try {
+                    await updateDoc(getRoomDocRef(STATE.roomCode), { music: musicPayload });
+                } catch (e) {}
+            } else if (STATE.roomData) {
+                STATE.roomData.music = musicPayload;
+                saveLocalRoom(STATE.roomCode, STATE.roomData);
+            }
+        }
+
         // --- SHARED ARENA DJ / MUSIC ENGINE ---
         class ArenaMusicEngine {
             constructor() {
-                this.volume = 0.5;
-                this.currentTrack = null;
-                this.currentTitle = 'ללא מוזיקה (שקט)';
-                this.currentUrl = '';
-                this.djName = '';
-                this.loopTimer = null;
-                this.step = 0;
                 this.audioEl = new Audio();
                 this.audioEl.crossOrigin = 'anonymous';
                 this.audioEl.loop = true;
+                this.volume = 0.5;
                 this.audioEl.volume = this.volume;
-
-                this.audioEl.addEventListener('error', () => {
-                    if (this.currentTrack === 'custom_url') {
-                        showToast('לא ניתן לטעון את קישור השמע — מפעיל מנגינת גיבוי', '⚠️');
-                        this.playLocal('cyber_assault', '⚡ מתקפת סייבר (גיבוי)', '', this.djName);
-                    }
-                });
-            }
-
-            setVolume(v) {
-                this.volume = Math.max(0, Math.min(1, v));
-                this.audioEl.volume = sfx.muted ? 0 : this.volume;
-                const ytFrame = document.getElementById('yt-shared-iframe');
-                if (ytFrame && ytFrame.contentWindow) {
-                    ytFrame.contentWindow.postMessage(JSON.stringify({
-                        event: 'command',
-                        func: 'setVolume',
-                        args: [Math.round((sfx.muted ? 0 : this.volume) * 100)]
-                    }), '*');
-                }
-            }
-
-            syncMuteState() {
-                this.audioEl.volume = sfx.muted ? 0 : this.volume;
-                const ytFrame = document.getElementById('yt-shared-iframe');
-                if (ytFrame && ytFrame.contentWindow) {
-                    ytFrame.contentWindow.postMessage(JSON.stringify({
-                        event: 'command',
-                        func: sfx.muted ? 'mute' : 'unMute',
-                        args: []
-                    }), '*');
-                }
-            }
-
-            stopLocal() {
-                this.currentTrack = null;
-                this.currentTitle = 'ללא מוזיקה (שקט)';
-                this.currentUrl = '';
-                this.djName = '';
-                if (this.loopTimer) {
-                    clearInterval(this.loopTimer);
-                    this.loopTimer = null;
-                }
-                this.audioEl.pause();
-                this.audioEl.removeAttribute('src');
-                const ytWrapper = document.getElementById('yt-player-wrapper');
-                const ytFrame = document.getElementById('yt-shared-iframe');
-                if (ytFrame) ytFrame.src = '';
-                if (ytWrapper) ytWrapper.classList.add('hidden');
-                this.updateMusicUI();
-            }
-
-            playLocal(trackId, title, url = '', djName = '') {
-                if (!trackId) {
-                    this.stopLocal();
-                    return;
-                }
-                if (this.currentTrack === trackId && this.currentUrl === url && (this.loopTimer || !this.audioEl.paused || trackId === 'yt_search')) {
-                    this.djName = djName;
-                    this.currentTitle = title;
-                    this.updateMusicUI();
-                    return;
-                }
-
-                this.stopLocal();
-                sfx.init();
-                this.currentTrack = trackId;
-                this.currentTitle = title;
-                this.currentUrl = url;
-                this.djName = djName;
+                this.synthInterval = null;
                 this.step = 0;
-
-                if (trackId === 'yt_search' && url) {
-                    const ytWrapper = document.getElementById('yt-player-wrapper');
-                    const ytFrame = document.getElementById('yt-shared-iframe');
-                    if (ytWrapper && ytFrame) {
-                        ytWrapper.classList.remove('hidden');
-                        ytFrame.src = `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(url)}&autoplay=1&enablejsapi=1`;
+                this.currentSignature = '';
+                this.presets = {
+                    cyber_assault: {
+                        title: '⚡ מתקפת סייבר (Cyber Assault)',
+                        tempo: 138,
+                        bass: [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83],
+                        lead: [440, 0, 523.25, 587.33, 659.25, 587.33, 523.25, 392.00]
+                    },
+                    tank_march: {
+                        title: '🚜 צעדת השריון (Armored March)',
+                        tempo: 112,
+                        bass: [82.41, 82.41, 98.00, 82.41, 110.00, 98.00, 73.42, 82.41],
+                        lead: [329.63, 329.63, 392.00, 329.63, 440.00, 392.00, 293.66, 329.63]
+                    },
+                    night_ops: {
+                        title: '🌙 מבצע לילי (Night Ops Synth)',
+                        tempo: 124,
+                        bass: [98.00, 98.00, 116.54, 130.81, 98.00, 98.00, 146.83, 130.81],
+                        lead: [392.00, 466.16, 523.25, 587.33, 523.25, 466.16, 392.00, 349.23]
                     }
-                } else if (trackId === 'custom_url' && url) {
-                    this.audioEl.src = url;
-                    this.audioEl.volume = sfx.muted ? 0 : this.volume;
-                    this.audioEl.play().catch(() => {
-                        showToast('לחץ על המסך כדי להפעיל את השמע', '🔊');
-                    });
-                } else {
-                    const presets = {
-                        cyber_assault: {
-                            tempoMs: 175,
-                            wave: 'sawtooth',
-                            bassWave: 'triangle',
-                            notes: [220, 261.63, 329.63, 293.66, 220, 329.63, 392.00, 329.63, 196, 246.94, 293.66, 261.63, 196, 293.66, 349.23, 329.63],
-                            bass: [110, 0, 110, 0, 110, 0, 130.81, 0, 98, 0, 98, 0, 98, 0, 110, 0]
-                        },
-                        tank_march: {
-                            tempoMs: 220,
-                            wave: 'square',
-                            bassWave: 'sawtooth',
-                            notes: [146.83, 146.83, 174.61, 220.00, 196.00, 174.61, 164.81, 146.83, 130.81, 130.81, 164.81, 196.00, 174.61, 164.81, 146.83, 130.81],
-                            bass: [73.42, 73.42, 0, 73.42, 87.31, 0, 82.41, 0, 65.41, 65.41, 0, 65.41, 87.31, 0, 73.42, 0]
-                        },
-                        night_ops: {
-                            tempoMs: 195,
-                            wave: 'triangle',
-                            bassWave: 'sine',
-                            notes: [329.63, 392.00, 493.88, 392.00, 329.63, 440.00, 523.25, 440.00, 293.66, 369.99, 440.00, 369.99, 293.66, 392.00, 493.88, 392.00],
-                            bass: [82.41, 0, 82.41, 82.41, 110.00, 0, 110.00, 110.00, 73.42, 0, 73.42, 73.42, 98.00, 0, 98.00, 98.00]
-                        }
-                    };
-                    const cfg = presets[trackId] || presets.cyber_assault;
-                    this.loopTimer = setInterval(() => {
-                        if (sfx.muted || !sfx.ctx || this.volume <= 0.01) return;
-                        const idx = this.step % cfg.notes.length;
-                        const leadFreq = cfg.notes[idx];
-                        const bassFreq = cfg.bass[idx];
-                        const now = sfx.ctx.currentTime;
-
-                        if (leadFreq > 0) {
-                            const osc = sfx.ctx.createOscillator();
-                            const gain = sfx.ctx.createGain();
-                            osc.type = cfg.wave;
-                            osc.frequency.setValueAtTime(leadFreq, now);
-                            gain.gain.setValueAtTime(this.volume * 0.06, now);
-                            gain.gain.exponentialRampToValueAtTime(0.001, now + (cfg.tempoMs / 1000) * 0.85);
-                            osc.connect(gain);
-                            gain.connect(sfx.ctx.destination);
-                            osc.start(now);
-                            osc.stop(now + (cfg.tempoMs / 1000) * 0.85);
-                        }
-                        if (bassFreq > 0) {
-                            const bOsc = sfx.ctx.createOscillator();
-                            const bGain = sfx.ctx.createGain();
-                            bOsc.type = cfg.bassWave;
-                            bOsc.frequency.setValueAtTime(bassFreq, now);
-                            bGain.gain.setValueAtTime(this.volume * 0.09, now);
-                            bGain.gain.exponentialRampToValueAtTime(0.001, now + (cfg.tempoMs / 1000) * 0.9);
-                            bOsc.connect(bGain);
-                            bGain.connect(sfx.ctx.destination);
-                            bOsc.start(now);
-                            bOsc.stop(now + (cfg.tempoMs / 1000) * 0.9);
-                        }
-                        this.step++;
-                    }, cfg.tempoMs);
-                }
-
-                this.updateMusicUI();
+                };
             }
 
-            updateMusicUI() {
+            setVolume(val) {
+                this.volume = Math.max(0, Math.min(1, Number(val)));
+                this.audioEl.volume = this.volume;
+            }
+
+            stopAll(updateUI = true) {
+                if (this.synthInterval) {
+                    clearInterval(this.synthInterval);
+                    this.synthInterval = null;
+                }
+                try {
+                    this.audioEl.pause();
+                    this.audioEl.src = '';
+                } catch (e) {}
+
+                const ytWrap = document.getElementById('yt-player-wrapper');
+                const ytFrame = document.getElementById('yt-shared-iframe');
+                if (ytWrap) ytWrap.classList.add('hidden');
+                if (ytFrame) ytFrame.src = '';
+
+                if (updateUI) {
+                    this.updateStatusDisplay('ללא מוזיקה (שקט)', '');
+                }
+            }
+
+            updateStatusDisplay(title, djName) {
                 const nowEl = document.getElementById('music-now-playing');
                 const djEl = document.getElementById('music-dj-by');
-                const hudLabel = document.getElementById('hud-music-label');
-                if (nowEl) nowEl.textContent = this.currentTitle;
-                if (djEl) djEl.textContent = this.djName ? `נבחר ע"י: ${this.djName}` : '';
-                if (hudLabel) {
-                    hudLabel.textContent = this.currentTrack ? this.currentTitle.slice(0, 14) : 'מוזיקה';
+                const hudLbl = document.getElementById('hud-music-label');
+                if (nowEl) nowEl.textContent = title || 'ללא מוזיקה (שקט)';
+                if (djEl) djEl.textContent = djName ? `נבחר ע"י: ${djName}` : '';
+                if (hudLbl) {
+                    hudLbl.textContent = title && title !== 'ללא מוזיקה (שקט)'
+                        ? title.slice(0, 14) + (title.length > 14 ? '..' : '')
+                        : 'מוזיקה';
+                }
+            }
+
+            startPresetSynth(trackId, djName) {
+                const preset = this.presets[trackId] || this.presets.cyber_assault;
+                this.stopAll(false);
+                sfx.init();
+                this.step = 0;
+                const stepMs = (60 / preset.tempo / 2) * 1000;
+
+                this.synthInterval = setInterval(() => {
+                    if (sfx.muted || this.volume <= 0.01) return;
+                    const idx = this.step % preset.bass.length;
+                    const bassFreq = preset.bass[idx];
+                    const leadFreq = preset.lead[idx];
+                    if (bassFreq > 0) sfx.playTone(bassFreq, bassFreq * 0.96, 0.18, 'triangle', 0.14 * this.volume);
+                    if (leadFreq > 0 && this.step % 2 === 0) {
+                        sfx.playTone(leadFreq, leadFreq, 0.14, 'sine', 0.09 * this.volume);
+                    }
+                    this.step++;
+                }, stepMs);
+
+                this.updateStatusDisplay(preset.title, djName);
+            }
+
+            startCustomAudio(url, title, djName) {
+                this.stopAll(false);
+                this.audioEl.src = url;
+                this.audioEl.volume = this.volume;
+                this.audioEl.play().catch(() => {
+                    showToast('לחץ על המסך כדי לאפשר השמעת אודיו', '🔊');
+                });
+                this.updateStatusDisplay(`🎶 ${title || 'שיר מותאם אישית'}`, djName);
+            }
+
+            startYouTubeSearchEmbed(query, title, djName) {
+                this.stopAll(false);
+                const ytWrap = document.getElementById('yt-player-wrapper');
+                const ytFrame = document.getElementById('yt-shared-iframe');
+                if (ytWrap && ytFrame) {
+                    ytWrap.classList.remove('hidden');
+                    ytFrame.src = `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(query)}&autoplay=1`;
+                }
+                this.updateStatusDisplay(`🎤 ${title || query}`, djName);
+            }
+
+            applyRoomMusic(musicData) {
+                if (!musicData) return;
+                const sig = `${musicData.mode}_${musicData.trackId}_${musicData.url}_${musicData.updatedAt}`;
+                if (sig === this.currentSignature) return;
+                this.currentSignature = sig;
+
+                if (musicData.mode === 'none') {
+                    this.stopAll(true);
+                } else if (musicData.mode === 'preset') {
+                    this.startPresetSynth(musicData.trackId, musicData.dj);
+                    if (musicData.dj) showToast(`🎵 ${musicData.dj} הפעיל מנגינה לכולם!`, '🎵');
+                } else if (musicData.mode === 'url' && musicData.url) {
+                    this.startCustomAudio(musicData.url, musicData.title, musicData.dj);
+                    if (musicData.dj) showToast(`🎶 ${musicData.dj} משדר: ${musicData.title}`, '🎶');
+                } else if (musicData.mode === 'yt_search' && musicData.url) {
+                    this.startYouTubeSearchEmbed(musicData.url, musicData.title, musicData.dj);
+                    if (musicData.dj) showToast(`🎤 ${musicData.dj} משדר: ${musicData.title}`, '🎤');
                 }
             }
         }
-        const arenaMusic = new ArenaMusicEngine();
+        const musicEngine = new ArenaMusicEngine();
 
-        async function broadcastTrackToAll(trackPayload) {
-            const djName = document.getElementById('player-name-input').value.trim() || 'מפקד_1';
+        async function broadcastMusicSelection(payload) {
+            const djName = (document.getElementById('player-name-input').value || 'מפקד_1').trim();
             const fullPayload = {
-                trackId: trackPayload.trackId,
-                title: trackPayload.title,
-                url: trackPayload.url || '',
-                djName,
+                ...payload,
+                dj: djName,
                 updatedAt: Date.now()
             };
-
-            arenaMusic.playLocal(fullPayload.trackId, fullPayload.title, fullPayload.url, fullPayload.djName);
-
-            if (STATE.mode === 'online' && STATE.roomCode && db) {
-                try {
-                    await updateDoc(getRoomDocRef(STATE.roomCode), {
-                        music: fullPayload
-                    });
-                    showToast(`השיר "${fullPayload.title}" משודר לכל החדר!`, '🎵');
-                } catch (e) {
-                    console.error('Music sync error:', e);
-                }
-            } else {
-                showToast(fullPayload.trackId ? `מנגן בזירה: ${fullPayload.title}` : 'המוזיקה הופסקה', '🎵');
+            musicEngine.applyRoomMusic(fullPayload);
+            if (STATE.roomCode) {
+                await syncMusicToRoom(fullPayload);
             }
         }
 
-        // --- CANVAS & WORLD CONFIG ---
+        async function searchAndShowIsraeliSongs(queryText) {
+            const q = (queryText || '').trim();
+            if (!q) {
+                showToast('הקלד שם של זמר או שיר לחיפוש', '⚠️');
+                return;
+            }
+            const resultsBox = document.getElementById('song-search-results');
+            resultsBox.classList.remove('hidden');
+            resultsBox.innerHTML = `<div class="text-center text-xs text-purple-300 py-2">מחפש שירים של "${q}"... 🔎</div>`;
+
+            let html = `
+                <button type="button" class="broadcast-yt-btn w-full p-2 rounded-xl bg-gradient-to-r from-purple-900/70 to-blue-900/70 hover:from-purple-800 hover:to-blue-800 border border-purple-400/40 text-right flex items-center justify-between transition"
+                    data-query="${q.replace(/"/g, '&quot;')}" data-title="${q.replace(/"/g, '&quot;')}">
+                    <div>
+                        <div class="text-xs font-extrabold text-white">🎬 נגן השיר המלא לכולם: ${q}</div>
+                        <div class="text-[10px] text-purple-200">שידור מלא לכל השחקנים בחדר</div>
+                    </div>
+                    <span class="text-[11px] font-black bg-white/15 px-2.5 py-1 rounded-full text-white">שדר ▶</span>
+                </button>
+            `;
+
+            try {
+                const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&country=IL&media=music&limit=5`);
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json.results && json.results.length > 0) {
+                        json.results.forEach(item => {
+                            if (!item.previewUrl) return;
+                            const label = `${item.artistName} - ${item.trackName}`;
+                            html += `
+                                <button type="button" class="broadcast-preview-btn w-full p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-right flex items-center justify-between transition"
+                                    data-url="${item.previewUrl}" data-title="${label.replace(/"/g, '&quot;')}">
+                                    <div class="overflow-hidden pl-2">
+                                        <div class="text-xs font-bold text-white truncate">🎵 ${item.trackName}</div>
+                                        <div class="text-[10px] text-slate-400 truncate">${item.artistName}</div>
+                                    </div>
+                                    <span class="text-[10px] font-bold bg-emerald-500/20 text-emerald-300 px-2 py-1 rounded-full whitespace-nowrap">שדר מיידי ▶</span>
+                                </button>
+                            `;
+                        });
+                    }
+                }
+            } catch (e) {}
+
+            resultsBox.innerHTML = html;
+
+            resultsBox.querySelectorAll('.broadcast-yt-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    broadcastMusicSelection({
+                        mode: 'yt_search',
+                        trackId: '',
+                        title: btn.dataset.title,
+                        url: btn.dataset.query
+                    });
+                });
+            });
+
+            resultsBox.querySelectorAll('.broadcast-preview-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    broadcastMusicSelection({
+                        mode: 'url',
+                        trackId: '',
+                        title: btn.dataset.title,
+                        url: btn.dataset.url
+                    });
+                });
+            });
+        }
+
+        // --- CANVAS & WORLD CONSTANTS ---
         const canvas = document.getElementById('game-canvas');
         const ctx = canvas.getContext('2d');
-        const WORLD = { width: 1500, height: 1000 };
 
-        // --- AMMO & PROPORTIONAL RELOAD CONFIG ---
-        const AMMO_CONFIG = {
-            maxAmmo: 6,
-            reloadTimePerRound: 0.38 // seconds per missing round (e.g., 2 missing = 0.76s, 6 missing = 2.28s)
+        const WORLD = {
+            width: 2000,
+            height: 1300
         };
 
-        // --- GAME SETTINGS & STATE ---
-        const SETTINGS = {
-            controlMode: 'unified360', // 'unified360' | 'dual' | 'yaw_buttons'
-            turnSpeedMultiplier: 2.5,
-            invertReverseSteering: false,
-            autoAim: false
-        };
+        const WALLS = [
+            // Central Fortress Pillars
+            { x: 935, y: 260, w: 130, h: 170 },
+            { x: 935, y: 870, w: 130, h: 170 },
+            { x: 890, y: 585, w: 220, h: 130 },
 
+            // Left Wing (Blue Side Cover)
+            { x: 460, y: 240, w: 85, h: 250 },
+            { x: 460, y: 810, w: 85, h: 250 },
+            { x: 670, y: 510, w: 75, h: 280 },
+
+            // Right Wing (Red Side Cover)
+            { x: 1455, y: 240, w: 85, h: 250 },
+            { x: 1455, y: 810, w: 85, h: 250 },
+            { x: 1255, y: 510, w: 75, h: 280 },
+
+            // Top & Bottom Tactical Bunkers
+            { x: 700, y: 125, w: 180, h: 65 },
+            { x: 1120, y: 125, w: 180, h: 65 },
+            { x: 700, y: 1110, w: 180, h: 65 },
+            { x: 1120, y: 1110, w: 180, h: 65 }
+        ];
+
+        // --- GAME STATE ---
         const STATE = {
-            mode: 'solo', // 'solo' | 'online'
-            roomCode: null,
-            isHost: false,
-            roomUnsubscribe: null,
-            roomData: null,
-            lastSyncedMusicAt: 0,
-            running: false,
+            screen: 'start',
+            mode: 'solo',
             teamSize: 3,
+            controlMode: 'unified360',
+            turnSpeedMult: 2.5,
+            invertReverseSteer: false,
+            autoAimAssist: false,
             units: [],
             bullets: [],
             particles: [],
-            tracks: [],
             shockwaves: [],
-            floatingCallouts: [],
-            walls: [],
-            camera: { x: 0, y: 0, zoom: 0.72, dpr: 1 },
+            treadMarks: [],
+            floatingTexts: [],
+            camera: { x: 0, y: 0, zoom: 0.75 },
             lastTime: 0,
             lastNetSync: 0,
-            lastBroadcastMatchId: null
+            roomCode: null,
+            isHost: false,
+            roomData: null,
+            roomUnsubscribe: null
         };
 
+        const TAUNT_WORDS = [
+            { text: 'נוב! 😂', color: '#f97316' },
+            { text: 'חלש! 💀', color: '#ef4444' },
+            { text: 'פסיכו! 🔥', color: '#a855f7' },
+            { text: 'טראיירד מזיע! 💦', color: '#06b6d4' },
+            { text: 'סע הביתה! 🚜', color: '#eab308' },
+            { text: 'מפורק! 💥', color: '#ec4899' }
+        ];
+
+        const input = {
+            keys: {},
+            leftStick: { active: false, id: null, dx: 0, dy: 0 },
+            rightStick: { active: false, id: null, dx: 0, dy: 0 },
+            yawLeftPressed: false,
+            yawRightPressed: false,
+            firePressed: false
+        };
+
+        // --- HIGH-DPI RETINA CANVAS RESIZING ---
         function resizeCanvas() {
             const dpr = Math.min(window.devicePixelRatio || 1, 3);
             const cssW = window.innerWidth;
             const cssH = window.innerHeight;
             canvas.width = Math.round(cssW * dpr);
             canvas.height = Math.round(cssH * dpr);
-            canvas.style.width = cssW + 'px';
-            canvas.style.height = cssH + 'px';
-            STATE.camera.dpr = dpr;
-            STATE.camera.zoom = cssW < 768 ? 0.68 : 0.84;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+
+            const minDim = Math.min(cssW, cssH);
+            STATE.camera.zoom = minDim < 650 ? 0.66 : 0.82;
         }
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
 
-        // --- ARENA WALLS ---
-        function buildArenaWalls() {
-            STATE.walls = [
-                { x: 0, y: 0, w: WORLD.width, h: 28 },
-                { x: 0, y: WORLD.height - 28, w: WORLD.width, h: 28 },
-                { x: 0, y: 0, w: 28, h: WORLD.height },
-                { x: WORLD.width - 28, y: 0, w: 28, h: WORLD.height },
-
-                { x: 350, y: 200, w: 46, h: 200 },
-                { x: 350, y: WORLD.height - 400, w: 46, h: 200 },
-                { x: WORLD.width - 396, y: 200, w: 46, h: 200 },
-                { x: WORLD.width - 396, y: WORLD.height - 400, w: 46, h: 200 },
-
-                { x: WORLD.width / 2 - 28, y: WORLD.height / 2 - 125, w: 56, h: 250 },
-                { x: WORLD.width / 2 - 150, y: 150, w: 300, h: 38 },
-                { x: WORLD.width / 2 - 150, y: WORLD.height - 188, w: 300, h: 38 }
-            ];
-        }
-
-        // --- UNIT FACTORY ---
-        function createUnit({ id, name, team, x, y, isLocalPlayer = false, isRemoteHuman = false, isBot = false }) {
-            const initialAngle = team === 'blue' ? 0 : Math.PI;
-            return {
-                id,
-                name,
-                team,
-                x,
-                y,
-                vx: 0,
-                vy: 0,
-                throttle: 0,
-                radius: 23,
-                speed: isLocalPlayer ? 195 : 172,
-                lives: 3,
-                maxLives: 3,
-                angle: initialAngle,
-                turretAngle: initialAngle,
-                fireCooldown: 0,
-                invulnTimer: 0,
-                hitFlash: 0,
-                recoilOffset: 0,
-                muzzleFlash: 0,
-                trackSpawnTimer: 0,
-                smokeSpawnTimer: 0,
-                wheelPhase: 0,
-                isLocalPlayer,
-                isRemoteHuman,
-                isBot,
-                ammo: AMMO_CONFIG.maxAmmo,
-                maxAmmo: AMMO_CONFIG.maxAmmo,
-                isReloading: false,
-                reloadTimer: 0,
-                reloadDuration: 0,
-                aiMoveAngle: Math.random() * Math.PI * 2,
-                aiDecisionTimer: 0,
-                stats: {
-                    kills: 0,
-                    hits: 0,
-                    shots: 0,
-                    damage: 0,
-                    eliminatedAt: null
-                }
-            };
-        }
-
-        function spawnSoloTeams(size) {
-            STATE.units = [];
-            const blueY = [WORLD.height * 0.5, WORLD.height * 0.25, WORLD.height * 0.75];
-            const redY = [WORLD.height * 0.5, WORLD.height * 0.25, WORLD.height * 0.75];
-            const playerName = document.getElementById('player-name-input').value.trim() || 'מפקד_1';
-
-            for (let i = 0; i < size; i++) {
-                const isPlayer = i === 0;
-                STATE.units.push(createUnit({
-                    id: isPlayer ? 'local_player' : `blue_bot_${i}`,
-                    name: isPlayer ? playerName : `כחול-${i + 1}`,
-                    team: 'blue',
-                    x: 145,
-                    y: blueY[i],
-                    isLocalPlayer: isPlayer,
-                    isBot: !isPlayer
-                }));
-            }
-
-            for (let i = 0; i < size; i++) {
-                STATE.units.push(createUnit({
-                    id: `red_bot_${i}`,
-                    name: `אדום-${i + 1}`,
-                    team: 'red',
-                    x: WORLD.width - 145,
-                    y: redY[i],
-                    isBot: true
-                }));
-            }
-        }
-
-        function spawnOnlineTeams(roomData) {
-            STATE.units = [];
-            const playersObj = roomData.players || {};
-            const playerEntries = Object.values(playersObj);
-            const blueHumans = playerEntries.filter(p => p.team === 'blue');
-            const redHumans = playerEntries.filter(p => p.team === 'red');
-
-            const blueY = [WORLD.height * 0.5, WORLD.height * 0.25, WORLD.height * 0.75];
-            const redY = [WORLD.height * 0.5, WORLD.height * 0.25, WORLD.height * 0.75];
-            const myUid = currentUser ? currentUser.uid : 'local_player';
-
-            blueHumans.forEach((p, idx) => {
-                const isMe = p.uid === myUid;
-                STATE.units.push(createUnit({
-                    id: p.uid,
-                    name: p.name,
-                    team: 'blue',
-                    x: 145,
-                    y: blueY[idx % 3],
-                    isLocalPlayer: isMe,
-                    isRemoteHuman: !isMe
-                }));
-            });
-
-            redHumans.forEach((p, idx) => {
-                const isMe = p.uid === myUid;
-                STATE.units.push(createUnit({
-                    id: p.uid,
-                    name: p.name,
-                    team: 'red',
-                    x: WORLD.width - 145,
-                    y: redY[idx % 3],
-                    isLocalPlayer: isMe,
-                    isRemoteHuman: !isMe
-                }));
-            });
-
-            if (roomData.fillBots) {
-                for (let i = blueHumans.length; i < 3; i++) {
-                    STATE.units.push(createUnit({
-                        id: `bot_blue_${i}`,
-                        name: `בוט כחול-${i + 1}`,
-                        team: 'blue',
-                        x: 145,
-                        y: blueY[i],
-                        isBot: true
-                    }));
-                }
-                for (let i = redHumans.length; i < 3; i++) {
-                    STATE.units.push(createUnit({
-                        id: `bot_red_${i}`,
-                        name: `בוט אדום-${i + 1}`,
-                        team: 'red',
-                        x: WORLD.width - 145,
-                        y: redY[i],
-                        isBot: true
-                    }));
-                }
-            }
-        }
-
-        // --- INPUT CONTROLLER (Unified 360° Stick, Dual Stick, Yaw Buttons & Keyboard) ---
-        const input = {
-            moveX: 0,
-            moveY: 0,
-            aimX: 0,
-            aimY: 0,
-            aiming: false,
-            yawLeftHeld: false,
-            yawRightHeld: false,
-            fireHeld: false,
-            keys: {}
-        };
-
-        function setupJoystick(zoneId, knobId, onUpdate, onEnd) {
-            const zone = document.getElementById(zoneId);
-            const knob = document.getElementById(knobId);
-            const maxRadius = 46;
-            let activeTouchId = null;
-
-            function handleMove(clientX, clientY) {
-                const rect = zone.getBoundingClientRect();
-                const centerX = rect.left + rect.width / 2;
-                const centerY = rect.top + rect.height / 2;
-                let dx = clientX - centerX;
-                let dy = clientY - centerY;
-                const dist = Math.hypot(dx, dy);
-
-                if (dist > maxRadius) {
-                    dx = (dx / dist) * maxRadius;
-                    dy = (dy / dist) * maxRadius;
-                }
-                knob.style.transform = `translate(${dx}px, ${dy}px)`;
-                onUpdate(dx / maxRadius, dy / maxRadius, dist > 8);
-            }
-
-            zone.addEventListener('touchstart', (e) => {
-                e.preventDefault();
-                sfx.init();
-                const touch = e.changedTouches[0];
-                activeTouchId = touch.identifier;
-                handleMove(touch.clientX, touch.clientY);
-            }, { passive: false });
-
-            zone.addEventListener('touchmove', (e) => {
-                e.preventDefault();
-                for (let i = 0; i < e.changedTouches.length; i++) {
-                    const touch = e.changedTouches[i];
-                    if (touch.identifier === activeTouchId) {
-                        handleMove(touch.clientX, touch.clientY);
-                        break;
-                    }
-                }
-            }, { passive: false });
-
-            const resetStick = (e) => {
-                for (let i = 0; i < e.changedTouches.length; i++) {
-                    if (e.changedTouches[i].identifier === activeTouchId) {
-                        activeTouchId = null;
-                        knob.style.transform = 'translate(0px, 0px)';
-                        onEnd();
-                        break;
-                    }
-                }
-            };
-            zone.addEventListener('touchend', resetStick);
-            zone.addEventListener('touchcancel', resetStick);
-
-            let mouseDragging = false;
-            zone.addEventListener('mousedown', (e) => {
-                sfx.init();
-                mouseDragging = true;
-                handleMove(e.clientX, e.clientY);
-            });
-            window.addEventListener('mousemove', (e) => {
-                if (mouseDragging) handleMove(e.clientX, e.clientY);
-            });
-            window.addEventListener('mouseup', () => {
-                if (mouseDragging) {
-                    mouseDragging = false;
-                    knob.style.transform = 'translate(0px, 0px)';
-                    onEnd();
-                }
-            });
-        }
-
-        setupJoystick('joystick-left', 'knob-left',
-            (nx, ny) => { input.moveX = nx; input.moveY = ny; },
-            () => { input.moveX = 0; input.moveY = 0; }
-        );
-
-        setupJoystick('ctrl-dual-right', 'knob-right',
-            (nx, ny, isActive) => { input.aimX = nx; input.aimY = ny; input.aiming = isActive; },
-            () => { input.aimX = 0; input.aimY = 0; input.aiming = false; }
-        );
-
-        function bindHoldButton(btnId, onStateChange) {
-            const btn = document.getElementById(btnId);
-            if (!btn) return;
-            const press = (e) => {
-                e.preventDefault();
-                sfx.init();
-                btn.classList.add('pressed');
-                onStateChange(true);
-            };
-            const release = (e) => {
-                e.preventDefault();
-                btn.classList.remove('pressed');
-                onStateChange(false);
-            };
-            btn.addEventListener('touchstart', press, { passive: false });
-            btn.addEventListener('touchend', release, { passive: false });
-            btn.addEventListener('touchcancel', release, { passive: false });
-            btn.addEventListener('mousedown', press);
-            btn.addEventListener('mouseup', release);
-            btn.addEventListener('mouseleave', release);
-        }
-
-        bindHoldButton('btn-unified-fire', (held) => { input.fireHeld = held; });
-        bindHoldButton('btn-yaw-left', (held) => { input.yawLeftHeld = held; });
-        bindHoldButton('btn-yaw-right', (held) => { input.yawRightHeld = held; });
-        bindHoldButton('btn-yaw-fire', (held) => { input.fireHeld = held; });
-
-        // Manual Reload Buttons & Keyboard 'R'
-        function triggerLocalManualReload() {
-            const localPlayer = STATE.units.find(u => u.isLocalPlayer && u.lives > 0);
-            if (!localPlayer) return;
-            if (localPlayer.isReloading) {
-                showToast('הכלי כבר בטעינה...', '🔄');
-                return;
-            }
-            if (localPlayer.ammo >= localPlayer.maxAmmo) {
-                showToast('המחסנית כבר מלאה (6/6)', '✅');
-                return;
-            }
-            startUnitReload(localPlayer);
-            showToast(`מטעין ${localPlayer.maxAmmo - localPlayer.ammo} פגזים (${localPlayer.reloadDuration.toFixed(1)} שנ')`, '🔄');
-        }
-
-        document.getElementById('hud-reload-btn').addEventListener('click', triggerLocalManualReload);
-        document.getElementById('btn-unified-reload').addEventListener('click', triggerLocalManualReload);
-        document.getElementById('btn-yaw-reload').addEventListener('click', triggerLocalManualReload);
-
-        window.addEventListener('keydown', (e) => {
-            const k = e.key.toLowerCase();
-            input.keys[k] = true;
-            if (k === 'r') triggerLocalManualReload();
-        });
-        window.addEventListener('keyup', (e) => { input.keys[e.key.toLowerCase()] = false; });
-
-        function applyControlSchemeUI() {
-            document.getElementById('ctrl-unified-right').classList.toggle('hidden', SETTINGS.controlMode !== 'unified360');
-            document.getElementById('ctrl-dual-right').classList.toggle('hidden', SETTINGS.controlMode !== 'dual');
-            document.getElementById('ctrl-yaw-right').classList.toggle('hidden', SETTINGS.controlMode !== 'yaw_buttons');
-
-            const labels = {
-                unified360: 'סבסוב ישיר לפי הגלגלת',
-                dual: 'ג\'ויסטיק כפול 360°',
-                yaw_buttons: 'סטיק נסיעה + כפתורי סבסוב'
-            };
-            document.getElementById('current-control-label').textContent = labels[SETTINGS.controlMode];
-        }
-
-        // --- MATH, COLLISIONS, RELOAD & COMBAT HELPERS ---
+        // --- UTILITY & COLLISION HELPERS ---
         function normalizeAngle(a) {
             while (a > Math.PI) a -= Math.PI * 2;
             while (a < -Math.PI) a += Math.PI * 2;
             return a;
         }
 
-        function circleRectCollision(cx, cy, radius, rect) {
+        function circleRectCollision(cx, cy, r, rect) {
             const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
             const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
             const dx = cx - closestX;
             const dy = cy - closestY;
-            return (dx * dx + dy * dy) < (radius * radius);
+            return (dx * dx + dy * dy) < (r * r);
         }
 
         function moveWithCollisions(unit, dx, dy) {
-            unit.x += dx;
-            for (const wall of STATE.walls) {
-                if (circleRectCollision(unit.x, unit.y, unit.radius, wall)) {
-                    unit.x -= dx;
-                    break;
+            const r = unit.radius;
+            unit.x = Math.max(r + 24, Math.min(WORLD.width - r - 24, unit.x + dx));
+            for (const w of WALLS) {
+                if (circleRectCollision(unit.x, unit.y, r, w)) {
+                    if (dx > 0) unit.x = w.x - r;
+                    else if (dx < 0) unit.x = w.x + w.w + r;
                 }
             }
-            unit.x = Math.max(unit.radius + 28, Math.min(WORLD.width - unit.radius - 28, unit.x));
-
-            unit.y += dy;
-            for (const wall of STATE.walls) {
-                if (circleRectCollision(unit.x, unit.y, unit.radius, wall)) {
-                    unit.y -= dy;
-                    break;
+            unit.y = Math.max(r + 24, Math.min(WORLD.height - r - 24, unit.y + dy));
+            for (const w of WALLS) {
+                if (circleRectCollision(unit.x, unit.y, r, w)) {
+                    if (dy > 0) unit.y = w.y - r;
+                    else if (dy < 0) unit.y = w.y + w.h + r;
                 }
             }
-            unit.y = Math.max(unit.radius + 28, Math.min(WORLD.height - unit.radius - 28, unit.y));
         }
 
         function getNearestEnemy(unit) {
-            let nearest = null;
-            let minDist = Infinity;
+            let best = null;
+            let bestDist = Infinity;
             for (const other of STATE.units) {
-                if (other.lives > 0 && other.team !== unit.team) {
-                    const d = Math.hypot(other.x - unit.x, other.y - unit.y);
-                    if (d < minDist) {
-                        minDist = d;
-                        nearest = other;
-                    }
+                if (!other.alive || other.team === unit.team) continue;
+                const d = Math.hypot(other.x - unit.x, other.y - unit.y);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = other;
                 }
             }
-            return { enemy: nearest, dist: minDist };
+            return { target: best, dist: bestDist };
+        }
+
+        // --- UNIT CREATION & PROPORTIONAL RELOAD ---
+        const MAX_AMMO = 6;
+        const RELOAD_SEC_PER_SHELL = 0.38;
+
+        function createUnit({ id, uid, name, team, x, y, angle, isPlayer, isRemote }) {
+            return {
+                id,
+                uid: uid || id,
+                name,
+                team,
+                x,
+                y,
+                angle: angle || 0,
+                turretAngle: angle || 0,
+                radius: 24,
+                speed: isPlayer ? 220 : 185,
+                lives: 3,
+                maxLives: 3,
+                alive: true,
+                invulnTimer: 1.5,
+                recoilOffset: 0,
+                muzzleFlash: 0,
+                trackPhase: 0,
+                treadDropAccum: 0,
+                smokeAccum: 0,
+                fireCooldown: 0,
+                ammo: MAX_AMMO,
+                maxAmmo: MAX_AMMO,
+                isReloading: false,
+                reloadTimer: 0,
+                reloadTotal: 0,
+                isPlayer: !!isPlayer,
+                isLocalPlayer: !!isPlayer && !isRemote,
+                isRemote: !!isRemote,
+                gearLabel: 'עצירה',
+                stats: {
+                    kills: 0,
+                    hits: 0,
+                    shots: 0,
+                    damage: 0
+                },
+                aiState: {
+                    strafeDir: Math.random() < 0.5 ? 1 : -1,
+                    decisionTimer: Math.random() * 1.2
+                }
+            };
         }
 
         function startUnitReload(unit) {
-            if (unit.isReloading || unit.ammo >= unit.maxAmmo) return;
-            const missingRounds = unit.maxAmmo - unit.ammo;
+            if (!unit || !unit.alive || unit.isReloading || unit.ammo >= unit.maxAmmo) return;
+            const missing = unit.maxAmmo - unit.ammo;
             unit.isReloading = true;
-            unit.reloadDuration = Math.max(0.25, missingRounds * AMMO_CONFIG.reloadTimePerRound);
-            unit.reloadTimer = unit.reloadDuration;
+            unit.reloadTotal = Math.max(0.35, missing * RELOAD_SEC_PER_SHELL);
+            unit.reloadTimer = unit.reloadTotal;
             if (unit.isLocalPlayer) sfx.playReloadTick();
         }
 
@@ -1464,105 +1409,227 @@
                 unit.ammo = unit.maxAmmo;
                 unit.isReloading = false;
                 unit.reloadTimer = 0;
-                unit.reloadDuration = 0;
+                unit.reloadTotal = 0;
                 if (unit.isLocalPlayer) sfx.playReloadTick();
             }
         }
 
-        function spawnParticles(x, y, color, count = 12, speed = 160) {
+        // --- SPAWNING TEAMS ---
+        function spawnSoloTeams(teamSize) {
+            STATE.units = [];
+            STATE.bullets = [];
+            STATE.particles = [];
+            STATE.shockwaves = [];
+            STATE.treadMarks = [];
+            STATE.floatingTexts = [];
+
+            const playerName = (document.getElementById('player-name-input').value || 'מפקד_1').trim();
+            const blueBotNames = ['ברק_כחול', 'סופה_2', 'נץ_טקטי'];
+            const redBotNames = ['להבה_אדומה', 'צפע_1', 'ברזל_3'];
+            const spawnY = [WORLD.height * 0.5, WORLD.height * 0.25, WORLD.height * 0.75];
+
+            for (let i = 0; i < teamSize; i++) {
+                const isMe = i === 0;
+                STATE.units.push(createUnit({
+                    id: `blue_${i}`,
+                    name: isMe ? playerName : blueBotNames[i % blueBotNames.length],
+                    team: 'blue',
+                    x: 220,
+                    y: spawnY[i % spawnY.length],
+                    angle: 0,
+                    isPlayer: isMe,
+                    isRemote: false
+                }));
+            }
+
+            for (let i = 0; i < teamSize; i++) {
+                STATE.units.push(createUnit({
+                    id: `red_${i}`,
+                    name: redBotNames[i % redBotNames.length],
+                    team: 'red',
+                    x: WORLD.width - 220,
+                    y: spawnY[i % spawnY.length],
+                    angle: Math.PI,
+                    isPlayer: false,
+                    isRemote: false
+                }));
+            }
+        }
+
+        function startMatchFromRoom(roomData) {
+            STATE.mode = 'online';
+            STATE.units = [];
+            STATE.bullets = [];
+            STATE.particles = [];
+            STATE.shockwaves = [];
+            STATE.treadMarks = [];
+            STATE.floatingTexts = [];
+
+            const playersList = Object.values(roomData.players || {});
+            const blueHumans = playersList.filter(p => p.team === 'blue');
+            const redHumans = playersList.filter(p => p.team === 'red');
+            const blueY = [WORLD.height * 0.5, WORLD.height * 0.25, WORLD.height * 0.75];
+            const redY = [WORLD.height * 0.5, WORLD.height * 0.25, WORLD.height * 0.75];
+            const myUid = getActiveUid();
+
+            blueHumans.forEach((p, idx) => {
+                const isMe = p.uid === myUid;
+                STATE.units.push(createUnit({
+                    id: p.uid,
+                    uid: p.uid,
+                    name: p.name,
+                    team: 'blue',
+                    x: 220,
+                    y: blueY[idx % blueY.length],
+                    angle: 0,
+                    isPlayer: isMe,
+                    isRemote: !isMe
+                }));
+            });
+
+            redHumans.forEach((p, idx) => {
+                const isMe = p.uid === myUid;
+                STATE.units.push(createUnit({
+                    id: p.uid,
+                    uid: p.uid,
+                    name: p.name,
+                    team: 'red',
+                    x: WORLD.width - 220,
+                    y: redY[idx % redY.length],
+                    angle: Math.PI,
+                    isPlayer: isMe,
+                    isRemote: !isMe
+                }));
+            });
+
+            if (roomData.fillBots) {
+                const blueBotsNeeded = Math.max(0, 3 - blueHumans.length);
+                const redBotsNeeded = Math.max(0, 3 - redHumans.length);
+                for (let i = 0; i < blueBotsNeeded; i++) {
+                    const idx = blueHumans.length + i;
+                    STATE.units.push(createUnit({
+                        id: `bot_blue_${i}`,
+                        name: `בוט_כחול_${i + 1}`,
+                        team: 'blue',
+                        x: 220,
+                        y: blueY[idx % blueY.length],
+                        angle: 0,
+                        isPlayer: false,
+                        isRemote: false
+                    }));
+                }
+                for (let i = 0; i < redBotsNeeded; i++) {
+                    const idx = redHumans.length + i;
+                    STATE.units.push(createUnit({
+                        id: `bot_red_${i}`,
+                        name: `בוט_אדום_${i + 1}`,
+                        team: 'red',
+                        x: WORLD.width - 220,
+                        y: redY[idx % redY.length],
+                        angle: Math.PI,
+                        isPlayer: false,
+                        isRemote: false
+                    }));
+                }
+            }
+
+            launchArenaUI();
+        }
+
+        function syncRemotePlayersFromRoom(roomData) {
+            if (!roomData || !roomData.players) return;
+            const myUid = getActiveUid();
+            for (const [uid, pData] of Object.entries(roomData.players)) {
+                if (uid === myUid) continue;
+                const unit = STATE.units.find(u => u.uid === uid);
+                if (unit) {
+                    unit.x += (pData.x - unit.x) * 0.45;
+                    unit.y += (pData.y - unit.y) * 0.45;
+                    unit.angle = pData.angle ?? unit.angle;
+                    unit.turretAngle = pData.turretAngle ?? unit.turretAngle;
+                    unit.lives = pData.lives ?? unit.lives;
+                    unit.alive = unit.lives > 0;
+                }
+            }
+        }
+
+        // --- COMBAT, PARTICLES & FLOATING TAUNTS ---
+        function spawnParticles(x, y, color, count = 14, speedMult = 1) {
             for (let i = 0; i < count; i++) {
                 const ang = Math.random() * Math.PI * 2;
-                const spd = 25 + Math.random() * speed;
-                const life = 0.25 + Math.random() * 0.35;
+                const spd = (55 + Math.random() * 190) * speedMult;
                 STATE.particles.push({
                     x,
                     y,
                     vx: Math.cos(ang) * spd,
                     vy: Math.sin(ang) * spd,
-                    color,
-                    size: 2.5 + Math.random() * 3.5,
-                    life,
-                    maxLife: life
+                    life: 0.35 + Math.random() * 0.35,
+                    maxLife: 0.7,
+                    radius: 2.5 + Math.random() * 4,
+                    color
                 });
             }
         }
 
-        function spawnShockwave(x, y, color, maxRadius = 60) {
+        function spawnShockwave(x, y, color, maxRadius = 75) {
             STATE.shockwaves.push({
                 x,
                 y,
-                color,
-                radius: 8,
+                radius: 10,
                 maxRadius,
-                life: 0.32,
-                maxLife: 0.32
+                life: 0.36,
+                maxLife: 0.36,
+                color
             });
         }
 
-        const ELIMINATION_CALLOUTS = [
-            { text: 'נוב! 😂', color: '#facc15', stroke: '#713f12' },
-            { text: 'חלש! 💀', color: '#fb7185', stroke: '#881337' },
-            { text: 'פסיכו! 🔥', color: '#c084fc', stroke: '#4c1d95' },
-            { text: 'טראיירד מזיע! 💦', color: '#38bdf8', stroke: '#0c4a6e' },
-            { text: 'איזי מדי 😎', color: '#4ade80', stroke: '#14532d' },
-            { text: 'מפורק! 💥', color: '#fb923c', stroke: '#7c2d12' }
-        ];
-
-        function spawnEliminationCallout(x, y) {
-            const pick = ELIMINATION_CALLOUTS[Math.floor(Math.random() * ELIMINATION_CALLOUTS.length)];
-            STATE.floatingCallouts.push({
+        function spawnEliminationTaunt(x, y) {
+            const pick = TAUNT_WORDS[Math.floor(Math.random() * TAUNT_WORDS.length)];
+            STATE.floatingTexts.push({
                 x,
-                y: y - 18,
-                vy: -48,
+                y: y - 24,
+                vy: -58,
                 text: pick.text,
                 color: pick.color,
-                stroke: pick.stroke,
-                life: 1.75,
-                maxLife: 1.75,
-                scale: 0.5
+                life: 1.55,
+                maxLife: 1.55
             });
         }
 
-        function fireBullet(unit, overrideAngle = null) {
-            if (unit.fireCooldown > 0) return;
-
-            if (unit.isReloading) {
-                if (unit.isLocalPlayer) {
-                    sfx.playEmptyClick();
-                    unit.fireCooldown = 0.22;
-                }
-                return;
-            }
+        function fireBullet(unit) {
+            if (!unit || !unit.alive || unit.fireCooldown > 0) return;
+            if (unit.isReloading) return;
 
             if (unit.ammo <= 0) {
+                if (unit.isLocalPlayer) sfx.playEmptyClick();
                 startUnitReload(unit);
-                unit.fireCooldown = 0.25;
                 return;
             }
 
-            const fireAngle = overrideAngle !== null ? overrideAngle : unit.turretAngle;
-            const muzzleDist = unit.radius + 14;
-            const bx = unit.x + Math.cos(fireAngle) * muzzleDist;
-            const by = unit.y + Math.sin(fireAngle) * muzzleDist;
-            const bulletSpeed = 520;
+            const barrelLen = 34;
+            const bx = unit.x + Math.cos(unit.turretAngle) * barrelLen;
+            const by = unit.y + Math.sin(unit.turretAngle) * barrelLen;
 
             STATE.bullets.push({
                 ownerId: unit.id,
                 team: unit.team,
                 x: bx,
                 y: by,
-                vx: Math.cos(fireAngle) * bulletSpeed,
-                vy: Math.sin(fireAngle) * bulletSpeed,
-                life: 1.45
+                prevX: bx,
+                prevY: by,
+                vx: Math.cos(unit.turretAngle) * 580,
+                vy: Math.sin(unit.turretAngle) * 580,
+                radius: 5.5,
+                life: 1.85
             });
 
-            unit.ammo -= 1;
-            unit.fireCooldown = unit.isLocalPlayer ? 0.30 : 0.56;
+            unit.ammo--;
+            unit.fireCooldown = unit.isPlayer ? 0.24 : 0.42;
             unit.recoilOffset = 7.5;
-            unit.muzzleFlash = 0.075;
-            unit.stats.shots += 1;
+            unit.muzzleFlash = 0.09;
+            unit.stats.shots++;
 
-            spawnParticles(bx, by, '#fef08a', 4, 95);
+            spawnParticles(bx, by, '#fbbf24', 5, 0.55);
             if (unit.isLocalPlayer) sfx.playShoot();
 
             if (unit.ammo <= 0) {
@@ -1570,273 +1637,269 @@
             }
         }
 
-        // --- PLAYER UPDATE (DIRECT 360° THUMBSTICK STEERING) ---
-        function updatePlayer(unit, dt) {
-            let stickX = input.moveX;
-            let stickY = input.moveY;
+        // --- PLAYER & AI UPDATE LOOP ---
+        function updatePlayerUnit(unit, dt) {
+            updateUnitReload(unit, dt);
+            if (unit.fireCooldown > 0) unit.fireCooldown -= dt;
+            if (unit.invulnTimer > 0) unit.invulnTimer -= dt;
+            if (unit.recoilOffset > 0) unit.recoilOffset = Math.max(0, unit.recoilOffset - dt * 36);
+            if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
-            // Keyboard support: WASD or Arrow keys
-            if (input.keys['w'] || input.keys['arrowup']) stickY -= 1;
-            if (input.keys['s'] || input.keys['arrowdown']) stickY += 1;
-            if (input.keys['a'] || input.keys['arrowleft']) stickX -= 1;
-            if (input.keys['d'] || input.keys['arrowright']) stickX += 1;
+            let stickX = input.leftStick.dx;
+            let stickY = input.leftStick.dy;
+            if (input.keys['KeyW'] || input.keys['ArrowUp']) stickY -= 1;
+            if (input.keys['KeyS'] || input.keys['ArrowDown']) stickY += 1;
+            if (input.keys['KeyA'] || input.keys['ArrowLeft']) stickX -= 1;
+            if (input.keys['KeyD'] || input.keys['ArrowRight']) stickX += 1;
 
-            const stickMag = Math.min(1, Math.hypot(stickX, stickY));
-            const turnRate = 18.0 * SETTINGS.turnSpeedMultiplier;
+            const mag = Math.hypot(stickX, stickY);
+            if (mag > 1) {
+                stickX /= mag;
+                stickY /= mag;
+            }
 
-            if (SETTINGS.controlMode === 'yaw_buttons') {
-                // Stick Y drives forward/reverse, dedicated buttons rotate 360°
-                const yawSpeed = 4.5 * SETTINGS.turnSpeedMultiplier;
-                let yawDir = 0;
-                if (input.yawLeftHeld || input.keys['q']) yawDir -= 1;
-                if (input.yawRightHeld || input.keys['e']) yawDir += 1;
-                unit.angle = normalizeAngle(unit.angle + yawDir * yawSpeed * dt);
+            const turnRate = 4.4 * STATE.turnSpeedMult;
+            let moveSpeed = 0;
 
-                const throttle = Math.abs(stickY) > 0.08 ? -stickY : 0;
-                unit.throttle = throttle;
-                const currentSpeed = throttle >= 0 ? unit.speed : unit.speed * 0.72;
-                unit.vx = Math.cos(unit.angle) * throttle * currentSpeed;
-                unit.vy = Math.sin(unit.angle) * throttle * currentSpeed;
-                unit.turretAngle = unit.angle;
-            } else {
-                // INSTANT 360° THUMBSTICK: Tank snaps/rotates rapidly directly to the joystick angle
-                if (stickMag > 0.08) {
+            if (STATE.controlMode === 'unified360') {
+                if (mag > 0.12) {
                     const targetAngle = Math.atan2(stickY, stickX);
-                    const angleDiff = normalizeAngle(targetAngle - unit.angle);
-                    const maxStep = turnRate * dt;
-
-                    if (SETTINGS.turnSpeedMultiplier >= 2.2 || Math.abs(angleDiff) <= maxStep) {
+                    const diff = normalizeAngle(targetAngle - unit.angle);
+                    const step = turnRate * 2.2 * dt;
+                    if (Math.abs(diff) <= step) {
                         unit.angle = targetAngle;
                     } else {
-                        unit.angle = normalizeAngle(unit.angle + Math.sign(angleDiff) * maxStep);
+                        unit.angle = normalizeAngle(unit.angle + Math.sign(diff) * step);
                     }
-
-                    // Move immediately along the joystick direction once pushed past deadzone
-                    const drivePower = stickMag > 0.16 ? stickMag : 0;
-                    unit.throttle = drivePower;
-                    unit.vx = Math.cos(unit.angle) * drivePower * unit.speed;
-                    unit.vy = Math.sin(unit.angle) * drivePower * unit.speed;
+                    moveSpeed = unit.speed * Math.min(1, mag);
+                    unit.gearLabel = 'נסיעה';
                 } else {
-                    unit.throttle = 0;
-                    unit.vx = 0;
-                    unit.vy = 0;
+                    unit.gearLabel = 'עצירה';
+                }
+                unit.turretAngle = unit.angle;
+            } else if (STATE.controlMode === 'dual') {
+                if (mag > 0.12) {
+                    const targetAngle = Math.atan2(stickY, stickX);
+                    const diff = normalizeAngle(targetAngle - unit.angle);
+                    unit.angle = normalizeAngle(unit.angle + Math.sign(diff) * Math.min(Math.abs(diff), turnRate * 1.8 * dt));
+                    moveSpeed = unit.speed * Math.min(1, mag);
+                    unit.gearLabel = 'נסיעה';
+                } else {
+                    unit.gearLabel = 'עצירה';
                 }
 
-                if (SETTINGS.controlMode === 'dual' && input.aiming) {
-                    unit.turretAngle = Math.atan2(input.aimY, input.aimX);
+                const rMag = Math.hypot(input.rightStick.dx, input.rightStick.dy);
+                if (rMag > 0.18) {
+                    unit.turretAngle = Math.atan2(input.rightStick.dy, input.rightStick.dx);
+                    if (rMag > 0.45) fireBullet(unit);
                 } else {
                     unit.turretAngle = unit.angle;
                 }
+            } else {
+                // yaw_buttons mode
+                let yawDir = 0;
+                if (input.yawLeftPressed || input.keys['KeyQ']) yawDir -= 1;
+                if (input.yawRightPressed || input.keys['KeyE']) yawDir += 1;
+
+                const throttle = -stickY;
+                const revSign = (STATE.invertReverseSteer && throttle < -0.1) ? -1 : 1;
+                if (yawDir !== 0) {
+                    unit.angle = normalizeAngle(unit.angle + yawDir * revSign * turnRate * dt);
+                }
+                if (Math.abs(throttle) > 0.1) {
+                    moveSpeed = unit.speed * throttle;
+                    unit.gearLabel = throttle > 0 ? 'קדימה' : 'רוורס';
+                } else {
+                    unit.gearLabel = yawDir !== 0 ? 'סבסוב' : 'עצירה';
+                }
+                unit.turretAngle = unit.angle;
             }
 
-            const moveMag = Math.hypot(unit.vx, unit.vy);
-            if (moveMag > 5) {
-                const dirSign = unit.throttle < -0.05 ? -1 : 1;
-                unit.wheelPhase += dirSign * moveMag * dt * 0.14;
-                moveWithCollisions(unit, unit.vx * dt, unit.vy * dt);
-            }
-
-            // Optional Gentle Auto-Aim Assist (only when stick is released)
-            const isManuallySteering = stickMag > 0.12 || input.yawLeftHeld || input.yawRightHeld;
-            if (SETTINGS.autoAim && !isManuallySteering && !(SETTINGS.controlMode === 'dual' && input.aiming)) {
-                const { enemy, dist } = getNearestEnemy(unit);
-                if (enemy && dist < 560) {
-                    const targetAng = Math.atan2(enemy.y - unit.y, enemy.x - unit.x);
-                    const diff = normalizeAngle(targetAng - unit.turretAngle);
-                    if (Math.abs(diff) < 0.45) {
-                        unit.turretAngle = normalizeAngle(unit.turretAngle + diff * Math.min(1, dt * 7));
+            if (STATE.autoAimAssist && !input.rightStick.active) {
+                const { target, dist } = getNearestEnemy(unit);
+                if (target && dist < 520) {
+                    const aimAng = Math.atan2(target.y - unit.y, target.x - unit.x);
+                    const aimDiff = normalizeAngle(aimAng - unit.turretAngle);
+                    if (Math.abs(aimDiff) < 0.32) {
+                        unit.turretAngle = normalizeAngle(unit.turretAngle + aimDiff * 0.25);
                     }
                 }
             }
 
-            // Firing
-            const wantsToFire =
-                (SETTINGS.controlMode === 'dual' && input.aiming) ||
-                input.fireHeld ||
-                input.keys[' '];
+            if (Math.abs(moveSpeed) > 1) {
+                const vx = Math.cos(unit.angle) * moveSpeed * dt;
+                const vy = Math.sin(unit.angle) * moveSpeed * dt;
+                moveWithCollisions(unit, vx, vy);
+                unit.trackPhase += Math.abs(moveSpeed) * dt * 0.14;
+                unit.treadDropAccum += Math.abs(moveSpeed) * dt;
+                if (unit.treadDropAccum >= 26) {
+                    unit.treadDropAccum = 0;
+                    STATE.treadMarks.push({
+                        x: unit.x,
+                        y: unit.y,
+                        angle: unit.angle,
+                        life: 5.5,
+                        maxLife: 5.5
+                    });
+                }
+            }
 
-            if (wantsToFire) {
+            if (input.firePressed || input.keys['Space']) {
                 fireBullet(unit);
             }
-        }
 
-        // --- BOT AI UPDATE ---
-        function updateBot(unit, dt) {
-            unit.aiDecisionTimer -= dt;
-            const { enemy, dist } = getNearestEnemy(unit);
-            if (!enemy) return;
-
-            const angleToEnemy = Math.atan2(enemy.y - unit.y, enemy.x - unit.x);
-
-            if (unit.aiDecisionTimer <= 0) {
-                unit.aiDecisionTimer = 0.5 + Math.random() * 0.65;
-                if (dist > 340) {
-                    unit.aiMoveAngle = angleToEnemy + (Math.random() - 0.5) * 0.7;
-                } else if (dist < 170) {
-                    unit.aiMoveAngle = angleToEnemy + Math.PI + (Math.random() - 0.5) * 0.6;
-                } else {
-                    unit.aiMoveAngle = angleToEnemy + (Math.random() < 0.5 ? Math.PI / 2 : -Math.PI / 2);
+            if (unit.lives === 1) {
+                unit.smokeAccum += dt;
+                if (unit.smokeAccum > 0.12) {
+                    unit.smokeAccum = 0;
+                    spawnParticles(unit.x, unit.y, '#64748b', 2, 0.25);
                 }
             }
+        }
 
-            const prevX = unit.x;
-            const prevY = unit.y;
-            const vx = Math.cos(unit.aiMoveAngle) * unit.speed * 0.85;
-            const vy = Math.sin(unit.aiMoveAngle) * unit.speed * 0.85;
-            moveWithCollisions(unit, vx * dt, vy * dt);
+        function updateBotUnit(bot, dt) {
+            updateUnitReload(bot, dt);
+            if (bot.fireCooldown > 0) bot.fireCooldown -= dt;
+            if (bot.invulnTimer > 0) bot.invulnTimer -= dt;
+            if (bot.recoilOffset > 0) bot.recoilOffset = Math.max(0, bot.recoilOffset - dt * 36);
+            if (bot.muzzleFlash > 0) bot.muzzleFlash = Math.max(0, bot.muzzleFlash - dt);
 
-            if (Math.hypot(unit.x - prevX, unit.y - prevY) < 0.5) {
-                unit.aiMoveAngle += Math.PI * 0.75;
+            const { target, dist } = getNearestEnemy(bot);
+            if (!target) return;
+
+            bot.aiState.decisionTimer -= dt;
+            if (bot.aiState.decisionTimer <= 0) {
+                bot.aiState.decisionTimer = 0.9 + Math.random() * 1.1;
+                bot.aiState.strafeDir = Math.random() < 0.5 ? 1 : -1;
             }
 
-            unit.angle = unit.aiMoveAngle;
-            unit.turretAngle = angleToEnemy;
-            unit.wheelPhase += unit.speed * dt * 0.1;
+            const toEnemy = Math.atan2(target.y - bot.y, target.x - bot.x);
+            let desiredMoveAngle = toEnemy;
+            if (dist < 280) {
+                desiredMoveAngle = toEnemy + Math.PI * 0.65 * bot.aiState.strafeDir;
+            } else if (dist < 460) {
+                desiredMoveAngle = toEnemy + (Math.PI / 2) * bot.aiState.strafeDir;
+            }
 
-            if (dist < 620 && unit.fireCooldown <= 0 && !unit.isReloading) {
-                const aimError = (Math.random() - 0.5) * 0.22;
-                fireBullet(unit, angleToEnemy + aimError);
+            const diff = normalizeAngle(desiredMoveAngle - bot.angle);
+            bot.angle = normalizeAngle(bot.angle + Math.sign(diff) * Math.min(Math.abs(diff), 4.2 * dt));
+
+            const vx = Math.cos(bot.angle) * bot.speed * dt;
+            const vy = Math.sin(bot.angle) * bot.speed * dt;
+            moveWithCollisions(bot, vx, vy);
+            bot.trackPhase += bot.speed * dt * 0.14;
+            bot.treadDropAccum += bot.speed * dt;
+            if (bot.treadDropAccum >= 30) {
+                bot.treadDropAccum = 0;
+                STATE.treadMarks.push({
+                    x: bot.x,
+                    y: bot.y,
+                    angle: bot.angle,
+                    life: 5.0,
+                    maxLife: 5.0
+                });
+            }
+
+            const aimDiff = normalizeAngle(toEnemy - bot.turretAngle);
+            bot.turretAngle = normalizeAngle(bot.turretAngle + Math.sign(aimDiff) * Math.min(Math.abs(aimDiff), 5.0 * dt));
+
+            if (Math.abs(aimDiff) < 0.22 && dist < 720) {
+                fireBullet(bot);
+            }
+
+            if (bot.lives === 1) {
+                bot.smokeAccum += dt;
+                if (bot.smokeAccum > 0.14) {
+                    bot.smokeAccum = 0;
+                    spawnParticles(bot.x, bot.y, '#64748b', 2, 0.25);
+                }
             }
         }
 
-        // --- MAIN UPDATE LOOP ---
-        function update(dt, now) {
-            if (!STATE.running) return;
+        function update(dt) {
+            if (STATE.screen !== 'playing') return;
 
             for (const unit of STATE.units) {
-                if (unit.lives <= 0) continue;
-                if (unit.fireCooldown > 0) unit.fireCooldown -= dt;
-                if (unit.invulnTimer > 0) unit.invulnTimer -= dt;
-                if (unit.hitFlash > 0) unit.hitFlash -= dt;
-                if (unit.recoilOffset > 0) unit.recoilOffset = Math.max(0, unit.recoilOffset - dt * 28);
-                if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
-
-                updateUnitReload(unit, dt);
-
-                const prevX = unit.x;
-                const prevY = unit.y;
-
+                if (!unit.alive) continue;
                 if (unit.isLocalPlayer) {
-                    updatePlayer(unit, dt);
-                } else if (unit.isRemoteHuman) {
-                    if (typeof unit.targetNetX === 'number') {
-                        unit.x += (unit.targetNetX - unit.x) * Math.min(1, dt * 12);
-                        unit.y += (unit.targetNetY - unit.y) * Math.min(1, dt * 12);
-                    }
-                } else if (unit.isBot) {
-                    updateBot(unit, dt);
-                }
-
-                // Leave tire/tread tracks & dust when moving
-                const movedDist = Math.hypot(unit.x - prevX, unit.y - prevY);
-                if (movedDist > 0.4) {
-                    unit.trackSpawnTimer -= dt;
-                    if (unit.trackSpawnTimer <= 0) {
-                        unit.trackSpawnTimer = 0.065;
-                        const perpX = -Math.sin(unit.angle) * 18;
-                        const perpY = Math.cos(unit.angle) * 18;
-                        STATE.tracks.push({
-                            x1: unit.x + perpX,
-                            y1: unit.y + perpY,
-                            x2: unit.x - perpX,
-                            y2: unit.y - perpY,
-                            angle: unit.angle,
-                            life: 3.2,
-                            maxLife: 3.2
-                        });
-                    }
-                }
-
-                // Damaged smoke & sparks when down to 1 life
-                if (unit.lives === 1) {
-                    unit.smokeSpawnTimer -= dt;
-                    if (unit.smokeSpawnTimer <= 0) {
-                        unit.smokeSpawnTimer = 0.12;
-                        STATE.particles.push({
-                            x: unit.x + (Math.random() - 0.5) * 14,
-                            y: unit.y + (Math.random() - 0.5) * 14,
-                            vx: (Math.random() - 0.5) * 25,
-                            vy: -20 - Math.random() * 25,
-                            color: Math.random() < 0.3 ? '#f97316' : '#475569',
-                            size: 4 + Math.random() * 4,
-                            life: 0.45,
-                            maxLife: 0.45
-                        });
-                    }
+                    updatePlayerUnit(unit, dt);
+                } else if (!unit.isRemote) {
+                    updateBotUnit(unit, dt);
                 }
             }
 
-            // Update Bullets
+            // Update Bullets & Check Hits
             for (let i = STATE.bullets.length - 1; i >= 0; i--) {
                 const b = STATE.bullets[i];
+                b.prevX = b.x;
+                b.prevY = b.y;
                 b.x += b.vx * dt;
                 b.y += b.vy * dt;
                 b.life -= dt;
 
-                let removeBullet = b.life <= 0;
-
-                if (!removeBullet) {
-                    for (const wall of STATE.walls) {
-                        if (circleRectCollision(b.x, b.y, 4, wall)) {
-                            removeBullet = true;
-                            spawnParticles(b.x, b.y, '#d97706', 4, 95);
-                            spawnParticles(b.x, b.y, '#fde68a', 3, 75);
-                            break;
-                        }
-                    }
+                if (b.life <= 0 || b.x < 20 || b.x > WORLD.width - 20 || b.y < 20 || b.y > WORLD.height - 20) {
+                    spawnParticles(b.x, b.y, '#f59e0b', 6, 0.5);
+                    STATE.bullets.splice(i, 1);
+                    continue;
                 }
 
-                if (!removeBullet) {
-                    for (const target of STATE.units) {
-                        if (target.lives > 0 && target.team !== b.team) {
-                            const dist = Math.hypot(b.x - target.x, b.y - target.y);
-                            if (dist < target.radius + 4) {
-                                removeBullet = true;
-                                if (target.invulnTimer <= 0) {
-                                    target.lives = Math.max(0, target.lives - 1);
-                                    target.invulnTimer = 0.65;
-                                    target.hitFlash = 0.16;
+                let hitWall = false;
+                for (const w of WALLS) {
+                    if (circleRectCollision(b.x, b.y, b.radius, w)) {
+                        hitWall = true;
+                        break;
+                    }
+                }
+                if (hitWall) {
+                    spawnParticles(b.x, b.y, '#d97706', 9, 0.7);
+                    STATE.bullets.splice(i, 1);
+                    continue;
+                }
 
-                                    const attacker = STATE.units.find(u => u.id === b.ownerId);
-                                    if (attacker) {
-                                        attacker.stats.hits += 1;
-                                        attacker.stats.damage += 34;
-                                        if (target.lives === 0) {
-                                            attacker.stats.kills += 1;
-                                        }
-                                    }
+                for (const target of STATE.units) {
+                    if (!target.alive || target.team === b.team) continue;
+                    const d = Math.hypot(target.x - b.x, target.y - b.y);
+                    if (d <= target.radius + b.radius) {
+                        const attacker = STATE.units.find(u => u.id === b.ownerId);
+                        if (attacker) {
+                            attacker.stats.hits++;
+                            attacker.stats.damage += 35;
+                        }
 
-                                    if (target.lives === 0) {
-                                        target.stats.eliminatedAt = Date.now();
-                                        spawnParticles(target.x, target.y, target.team === 'blue' ? '#3b82f6' : '#ef4444', 24, 260);
-                                        spawnParticles(target.x, target.y, '#f59e0b', 16, 210);
-                                        spawnParticles(target.x, target.y, '#fef08a', 12, 160);
-                                        spawnShockwave(target.x, target.y, target.team === 'blue' ? '#3b82f6' : '#ef4444', 95);
-                                        spawnShockwave(target.x, target.y, '#facc15', 58);
-                                        spawnEliminationCallout(target.x, target.y);
-                                        sfx.playEliminate();
-                                    } else {
-                                        spawnParticles(b.x, b.y, '#f97316', 10, 175);
-                                        spawnParticles(b.x, b.y, '#facc15', 8, 130);
-                                        spawnShockwave(b.x, b.y, '#f59e0b', 45);
-                                        sfx.playHit();
-                                    }
-                                    updateHUD();
-                                    checkWinCondition();
-                                }
-                                break;
+                        if (target.invulnTimer <= 0) {
+                            target.lives = Math.max(0, target.lives - 1);
+                            target.invulnTimer = 0.85;
+                            spawnParticles(b.x, b.y, target.team === 'blue' ? '#3b82f6' : '#ef4444', 18, 1.1);
+                            spawnShockwave(b.x, b.y, '#fbbf24', 65);
+                            sfx.playHit();
+
+                            if (target.lives <= 0) {
+                                target.alive = false;
+                                if (attacker) attacker.stats.kills++;
+                                spawnParticles(target.x, target.y, '#f97316', 34, 1.45);
+                                spawnShockwave(target.x, target.y, '#ef4444', 120);
+                                spawnEliminationTaunt(target.x, target.y);
+                                sfx.playEliminate();
                             }
+                        } else {
+                            spawnParticles(b.x, b.y, '#38bdf8', 8, 0.6);
                         }
+
+                        STATE.bullets.splice(i, 1);
+                        break;
                     }
                 }
-
-                if (removeBullet) STATE.bullets.splice(i, 1);
             }
 
-            // Update Tread Tracks
-            for (let i = STATE.tracks.length - 1; i >= 0; i--) {
-                STATE.tracks[i].life -= dt;
-                if (STATE.tracks[i].life <= 0) STATE.tracks.splice(i, 1);
+            // Update Particles
+            for (let i = STATE.particles.length - 1; i >= 0; i--) {
+                const p = STATE.particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vx *= 0.94;
+                p.vy *= 0.94;
+                p.life -= dt;
+                if (p.life <= 0) STATE.particles.splice(i, 1);
             }
 
             // Update Shockwaves
@@ -1844,967 +1907,765 @@
                 const sw = STATE.shockwaves[i];
                 sw.life -= dt;
                 const progress = 1 - Math.max(0, sw.life / sw.maxLife);
-                sw.radius = 8 + (sw.maxRadius - 8) * (1 - Math.pow(1 - progress, 3));
+                sw.radius = 12 + (sw.maxRadius - 12) * progress;
                 if (sw.life <= 0) STATE.shockwaves.splice(i, 1);
             }
 
-            for (let i = STATE.particles.length - 1; i >= 0; i--) {
-                const p = STATE.particles[i];
-                p.x += p.vx * dt;
-                p.y += p.vy * dt;
-                p.life -= dt;
-                if (p.life <= 0) STATE.particles.splice(i, 1);
+            // Update Tread Marks
+            for (let i = STATE.treadMarks.length - 1; i >= 0; i--) {
+                STATE.treadMarks[i].life -= dt;
+                if (STATE.treadMarks[i].life <= 0) STATE.treadMarks.splice(i, 1);
+            }
+            if (STATE.treadMarks.length > 260) {
+                STATE.treadMarks.splice(0, STATE.treadMarks.length - 260);
             }
 
-            // Update Elimination Trash-Talk Callouts
-            for (let i = STATE.floatingCallouts.length - 1; i >= 0; i--) {
-                const fc = STATE.floatingCallouts[i];
-                fc.y += fc.vy * dt;
-                fc.vy *= 0.96;
-                fc.life -= dt;
-                const age = fc.maxLife - fc.life;
-                fc.scale = age < 0.16 ? 0.5 + (age / 0.16) * 0.72 : Math.max(1.0, 1.22 - (age - 0.16) * 0.4);
-                if (fc.life <= 0) STATE.floatingCallouts.splice(i, 1);
+            // Update Floating Taunt Texts
+            for (let i = STATE.floatingTexts.length - 1; i >= 0; i--) {
+                const ft = STATE.floatingTexts[i];
+                ft.y += ft.vy * dt;
+                ft.vy *= 0.96;
+                ft.life -= dt;
+                if (ft.life <= 0) STATE.floatingTexts.splice(i, 1);
             }
 
-            const localPlayer = STATE.units.find(u => u.isLocalPlayer);
-            if (localPlayer) {
-                const zoom = STATE.camera.zoom || 0.72;
-                const dpr = STATE.camera.dpr || 1;
-                const viewW = (canvas.width / dpr) / zoom;
-                const viewH = (canvas.height / dpr) / zoom;
-                STATE.camera.x += (localPlayer.x - viewW / 2 - STATE.camera.x) * Math.min(1, dt * 7);
-                STATE.camera.y += (localPlayer.y - viewH / 2 - STATE.camera.y) * Math.min(1, dt * 7);
-                STATE.camera.x = Math.max(-80, Math.min(WORLD.width - viewW + 80, STATE.camera.x));
-                STATE.camera.y = Math.max(-80, Math.min(WORLD.height - viewH + 80, STATE.camera.y));
-            }
+            // Update Camera smoothly centered on local player (or first alive ally)
+            const focusUnit = STATE.units.find(u => u.isLocalPlayer && u.alive)
+                || STATE.units.find(u => u.alive)
+                || STATE.units[0];
 
-            if (STATE.mode === 'online') {
-                syncLocalPlayerToFirestore(now);
+            if (focusUnit) {
+                const viewW = window.innerWidth / STATE.camera.zoom;
+                const viewH = window.innerHeight / STATE.camera.zoom;
+                const targetCamX = Math.max(0, Math.min(Math.max(0, WORLD.width - viewW), focusUnit.x - viewW / 2));
+                const targetCamY = Math.max(0, Math.min(Math.max(0, WORLD.height - viewH), focusUnit.y - viewH / 2));
+                STATE.camera.x += (targetCamX - STATE.camera.x) * Math.min(1, dt * 8);
+                STATE.camera.y += (targetCamY - STATE.camera.y) * Math.min(1, dt * 8);
             }
 
             updateHUD();
+            checkWinCondition();
         }
 
         // --- RENDERING ---
-        function drawFortressWall(wall) {
-            // Deep 3D Drop Shadow
-            ctx.fillStyle = 'rgba(67, 20, 7, 0.28)';
+        function drawFortressWall(w) {
+            // Drop shadow
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
             ctx.beginPath();
-            ctx.roundRect(wall.x + 7, wall.y + 9, wall.w, wall.h, 6);
+            ctx.roundRect(w.x + 8, w.y + 10, w.w, w.h, 12);
             ctx.fill();
 
-            // Warm Terracotta / Sandstone Wall Base
-            const wallGrad = ctx.createLinearGradient(wall.x, wall.y, wall.x + wall.w, wall.y + wall.h);
-            wallGrad.addColorStop(0, '#d97706');
-            wallGrad.addColorStop(0.5, '#b45309');
-            wallGrad.addColorStop(1, '#92400e');
-            ctx.fillStyle = wallGrad;
+            // Base sandstone/brick body
+            const grad = ctx.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
+            grad.addColorStop(0, '#d97706');
+            grad.addColorStop(0.5, '#b45309');
+            grad.addColorStop(1, '#78350f');
+            ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.roundRect(wall.x, wall.y, wall.w, wall.h, 5);
+            ctx.roundRect(w.x, w.y, w.w, w.h, 10);
             ctx.fill();
 
-            // Brick Mortar Pattern inside Wall
-            ctx.save();
+            // Top parapet highlight
+            ctx.fillStyle = '#f59e0b';
             ctx.beginPath();
-            ctx.roundRect(wall.x, wall.y, wall.w, wall.h, 5);
-            ctx.clip();
+            ctx.roundRect(w.x + 5, w.y + 5, w.w - 10, w.h - 14, 7);
+            ctx.fill();
 
-            ctx.strokeStyle = 'rgba(254, 243, 199, 0.28)';
+            // Brick mortar lines
+            ctx.strokeStyle = 'rgba(120, 53, 15, 0.35)';
             ctx.lineWidth = 1.5;
-            const brickH = 14;
-            const brickW = 28;
-            let rowIdx = 0;
-            for (let by = wall.y; by < wall.y + wall.h; by += brickH) {
+            for (let by = w.y + 20; by < w.y + w.h - 12; by += 18) {
                 ctx.beginPath();
-                ctx.moveTo(wall.x, by);
-                ctx.lineTo(wall.x + wall.w, by);
+                ctx.moveTo(w.x + 8, by);
+                ctx.lineTo(w.x + w.w - 8, by);
                 ctx.stroke();
-
-                const offset = (rowIdx % 2) * (brickW / 2);
-                for (let bx = wall.x - offset; bx < wall.x + wall.w; bx += brickW) {
-                    ctx.beginPath();
-                    ctx.moveTo(bx, by);
-                    ctx.lineTo(bx, by + brickH);
-                    ctx.stroke();
-                }
-                rowIdx++;
             }
 
-            // Top Golden Sunlit Highlight Edge
-            ctx.fillStyle = 'rgba(253, 224, 71, 0.35)';
-            ctx.fillRect(wall.x, wall.y, wall.w, 5);
-            ctx.restore();
+            // Castle battlements along top edge
+            ctx.fillStyle = '#fde68a';
+            const merlonW = 16;
+            for (let bx = w.x + 10; bx < w.x + w.w - 22; bx += 28) {
+                ctx.fillRect(bx, w.y + 3, merlonW, 7);
+            }
 
-            // Outer Stone Border
-            ctx.strokeStyle = '#78350f';
+            // Outer border
+            ctx.strokeStyle = '#451a03';
             ctx.lineWidth = 2.5;
             ctx.beginPath();
-            ctx.roundRect(wall.x, wall.y, wall.w, wall.h, 5);
+            ctx.roundRect(w.x, w.y, w.w, w.h, 10);
             ctx.stroke();
-
-            // Castle Battlements (Crenellations) along the wall
-            ctx.fillStyle = '#f59e0b';
-            ctx.strokeStyle = '#78350f';
-            ctx.lineWidth = 1.5;
-            if (wall.w >= wall.h) {
-                for (let cx = wall.x + 8; cx < wall.x + wall.w - 14; cx += 24) {
-                    ctx.fillRect(cx, wall.y + 4, 12, 8);
-                    ctx.strokeRect(cx, wall.y + 4, 12, 8);
-                }
-            } else {
-                for (let cy = wall.y + 8; cy < wall.y + wall.h - 14; cy += 24) {
-                    ctx.fillRect(wall.x + 4, cy, 8, 12);
-                    ctx.strokeRect(wall.x + 4, cy, 8, 12);
-                }
-            }
         }
 
-        function drawTeamBanner(x, y, colorMain, colorAccent, time) {
-            const wave = Math.sin(time * 0.006 + y * 0.02) * 4;
-            // Flagpole shadow & pole
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+        function drawTankUnit(unit) {
+            ctx.save();
+            ctx.translate(unit.x, unit.y);
+
+            // Ground shadow
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
             ctx.beginPath();
-            ctx.arc(x + 3, y + 4, 6, 0, Math.PI * 2);
+            ctx.ellipse(4, 7, 25, 21, unit.angle, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.fillStyle = '#fbbf24';
+            // Rotate hull
+            ctx.save();
+            ctx.rotate(unit.angle);
+
+            // Tracks
+            ctx.fillStyle = '#1e293b';
             ctx.beginPath();
-            ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+            ctx.roundRect(-22, -23, 44, 9, 4);
+            ctx.roundRect(-22, 14, 44, 9, 4);
             ctx.fill();
-            ctx.strokeStyle = '#78350f';
-            ctx.lineWidth = 1.5;
+
+            // Animated track treads
+            ctx.fillStyle = '#64748b';
+            const offset = (unit.trackPhase % 8);
+            for (let tx = -18 + offset; tx < 18; tx += 8) {
+                ctx.fillRect(tx, -22, 3, 7);
+                ctx.fillRect(tx, 15, 3, 7);
+            }
+
+            // Armored Hull
+            const isBlue = unit.team === 'blue';
+            const hullGrad = ctx.createLinearGradient(-20, -16, 20, 16);
+            if (isBlue) {
+                hullGrad.addColorStop(0, '#3b82f6');
+                hullGrad.addColorStop(1, '#1d4ed8');
+            } else {
+                hullGrad.addColorStop(0, '#ef4444');
+                hullGrad.addColorStop(1, '#b91c1c');
+            }
+            ctx.fillStyle = hullGrad;
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.roundRect(-20, -16, 40, 32, 8);
+            ctx.fill();
             ctx.stroke();
 
-            // Waving Pennant Flag
-            ctx.fillStyle = colorMain;
+            // Front headlights
+            ctx.fillStyle = '#fef08a';
             ctx.beginPath();
-            ctx.moveTo(x, y - 3);
-            ctx.quadraticCurveTo(x + 18, y - 10 + wave, x + 34, y - 2 + wave * 1.3);
-            ctx.quadraticCurveTo(x + 18, y + 6 + wave, x, y + 4);
-            ctx.closePath();
+            ctx.arc(19, -10, 2.5, 0, Math.PI * 2);
+            ctx.arc(19, 10, 2.5, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.strokeStyle = colorAccent;
-            ctx.lineWidth = 1.5;
+            ctx.restore();
+
+            // Rotate Turret
+            ctx.save();
+            ctx.rotate(unit.turretAngle);
+
+            // Cannon Barrel with Recoil
+            const barrelX = 8 - unit.recoilOffset;
+            ctx.fillStyle = '#334155';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(barrelX, -4.5, 28, 9, 3);
+            ctx.fill();
             ctx.stroke();
+
+            // Muzzle brake
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(barrelX + 24, -5.5, 5, 11);
+
+            // Muzzle Flash
+            if (unit.muzzleFlash > 0) {
+                ctx.fillStyle = '#fef08a';
+                ctx.beginPath();
+                ctx.arc(barrelX + 34, 0, 10, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Turret Dome
+            ctx.fillStyle = isBlue ? '#60a5fa' : '#f87171';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(0, 0, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.restore();
+
+            // Invulnerability Energy Shield Bubble
+            if (unit.invulnTimer > 0) {
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(0, 0, 31 + Math.sin(performance.now() * 0.015) * 2, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+
+            // Local Player Ring Indicator
+            if (unit.isLocalPlayer) {
+                ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([5, 4]);
+                ctx.beginPath();
+                ctx.arc(0, 0, 34, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            // Overhead Name & Hearts
+            ctx.font = '800 13px Rubik, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+            ctx.strokeText(unit.name, 0, -34);
+            ctx.fillStyle = unit.team === 'blue' ? '#1e3a8a' : '#7f1d1d';
+            ctx.fillText(unit.name, 0, -34);
+
+            // 3 Hearts Bar
+            let heartsStr = '';
+            for (let h = 0; h < unit.maxLives; h++) {
+                heartsStr += h < unit.lives ? '❤️' : '🖤';
+            }
+            ctx.font = '11px Rubik, sans-serif';
+            ctx.fillText(heartsStr, 0, -49);
+
+            // Reload Progress Bar under Tank
+            if (unit.isReloading && unit.reloadTotal > 0) {
+                const pct = 1 - Math.max(0, unit.reloadTimer / unit.reloadTotal);
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+                ctx.fillRect(-20, 30, 40, 5);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillRect(-20, 30, 40 * pct, 5);
+            }
+
+            ctx.restore();
         }
 
         function render() {
-            const zoom = STATE.camera.zoom || 0.72;
-            const dpr = STATE.camera.dpr || 1;
-            const nowTime = performance.now();
+            const cssW = window.innerWidth;
+            const cssH = window.innerHeight;
+
+            // Bright tactical grass/stone background outside arena
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(0, 0, cssW, cssH);
 
             ctx.save();
-            ctx.scale(dpr, dpr);
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-
-            const logicalW = canvas.width / dpr;
-            const logicalH = canvas.height / dpr;
-
-            // Vibrant Lush Grass Border outside Arena
-            ctx.fillStyle = '#86efac';
-            ctx.fillRect(0, 0, logicalW, logicalH);
-
-            ctx.save();
-            ctx.scale(zoom, zoom);
+            ctx.scale(STATE.camera.zoom, STATE.camera.zoom);
             ctx.translate(-STATE.camera.x, -STATE.camera.y);
 
-            // Warm Sunlit Courtyard Floor with Grass Border & Stone Tiles
-            ctx.fillStyle = '#dcfce7';
+            // Arena Courtyard Floor (Bright & High Contrast)
+            ctx.fillStyle = '#f8fafc';
             ctx.fillRect(0, 0, WORLD.width, WORLD.height);
 
-            // Central Sandstone Courtyard Arena
-            ctx.fillStyle = '#fefce8';
-            ctx.fillRect(190, 28, WORLD.width - 380, WORLD.height - 56);
-
-            // Decorative Courtyard Checkerboard Tiles
-            const tileSize = 75;
-            for (let tx = 190; tx < WORLD.width - 190; tx += tileSize) {
-                for (let ty = 28; ty < WORLD.height - 28; ty += tileSize) {
-                    const isEven = ((Math.floor(tx / tileSize) + Math.floor(ty / tileSize)) % 2) === 0;
-                    ctx.fillStyle = isEven ? 'rgba(254, 240, 138, 0.25)' : 'rgba(253, 230, 138, 0.12)';
-                    ctx.fillRect(tx, ty, tileSize, tileSize);
-                }
+            // Subtle Grid Tiles
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 1.5;
+            const tileSize = 100;
+            for (let gx = 0; gx <= WORLD.width; gx += tileSize) {
+                ctx.beginPath();
+                ctx.moveTo(gx, 0);
+                ctx.lineTo(gx, WORLD.height);
+                ctx.stroke();
+            }
+            for (let gy = 0; gy <= WORLD.height; gy += tileSize) {
+                ctx.beginPath();
+                ctx.moveTo(0, gy);
+                ctx.lineTo(WORLD.width, gy);
+                ctx.stroke();
             }
 
-            // Center Battlefield Emblem Circle
-            ctx.save();
-            ctx.strokeStyle = 'rgba(217, 119, 6, 0.25)';
+            // Blue & Red Team Base Carpets
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.12)';
+            ctx.beginPath();
+            ctx.roundRect(30, 120, 340, WORLD.height - 240, 28);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+            ctx.beginPath();
+            ctx.roundRect(WORLD.width - 370, 120, 340, WORLD.height - 240, 28);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Center Arena Ring
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
             ctx.lineWidth = 4;
             ctx.beginPath();
             ctx.arc(WORLD.width / 2, WORLD.height / 2, 165, 0, Math.PI * 2);
             ctx.stroke();
-            ctx.fillStyle = 'rgba(251, 191, 36, 0.12)';
-            ctx.fill();
-            ctx.restore();
 
-            // Vibrant Team Base Zones & Animated Pennant Banners
-            const blueZoneGrad = ctx.createLinearGradient(28, 0, 260, 0);
-            blueZoneGrad.addColorStop(0, 'rgba(37, 99, 235, 0.28)');
-            blueZoneGrad.addColorStop(1, 'rgba(56, 189, 248, 0.06)');
-            ctx.fillStyle = blueZoneGrad;
-            ctx.fillRect(28, 28, 232, WORLD.height - 56);
-            ctx.strokeStyle = 'rgba(37, 99, 235, 0.45)';
-            ctx.lineWidth = 3;
-            ctx.setLineDash([12, 8]);
-            ctx.strokeRect(32, 32, 224, WORLD.height - 64);
-            ctx.setLineDash([]);
+            // Outer Arena Border Wall
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 18;
+            ctx.strokeRect(9, 9, WORLD.width - 18, WORLD.height - 18);
 
-            const redZoneGrad = ctx.createLinearGradient(WORLD.width - 28, 0, WORLD.width - 260, 0);
-            redZoneGrad.addColorStop(0, 'rgba(220, 38, 38, 0.28)');
-            redZoneGrad.addColorStop(1, 'rgba(251, 113, 133, 0.06)');
-            ctx.fillStyle = redZoneGrad;
-            ctx.fillRect(WORLD.width - 260, 28, 232, WORLD.height - 56);
-            ctx.strokeStyle = 'rgba(220, 38, 38, 0.45)';
-            ctx.lineWidth = 3;
-            ctx.setLineDash([12, 8]);
-            ctx.strokeRect(WORLD.width - 256, 32, 224, WORLD.height - 64);
-            ctx.setLineDash([]);
-
-            // Animated Team Flags in Bases
-            [180, 500, 820].forEach(fy => {
-                drawTeamBanner(65, fy, '#2563eb', '#93c5fd', nowTime);
-                drawTeamBanner(WORLD.width - 95, fy, '#dc2626', '#fca5a5', nowTime);
-            });
-
-            // Tread Tracks on Ground
-            for (const tr of STATE.tracks) {
+            // Tread Marks on Floor
+            for (const tm of STATE.treadMarks) {
+                const alpha = Math.max(0, (tm.life / tm.maxLife) * 0.22);
                 ctx.save();
-                ctx.globalAlpha = Math.max(0, (tr.life / tr.maxLife) * 0.26);
-                ctx.fillStyle = '#92400e';
-                ctx.translate(tr.x1, tr.y1);
-                ctx.rotate(tr.angle);
-                ctx.fillRect(-5, -2.5, 10, 5);
-                ctx.restore();
-
-                ctx.save();
-                ctx.globalAlpha = Math.max(0, (tr.life / tr.maxLife) * 0.26);
-                ctx.fillStyle = '#92400e';
-                ctx.translate(tr.x2, tr.y2);
-                ctx.rotate(tr.angle);
-                ctx.fillRect(-5, -2.5, 10, 5);
+                ctx.translate(tm.x, tm.y);
+                ctx.rotate(tm.angle);
+                ctx.fillStyle = `rgba(71, 85, 105, ${alpha})`;
+                ctx.fillRect(-10, -19, 20, 5);
+                ctx.fillRect(-10, 14, 20, 5);
                 ctx.restore();
             }
 
-            // Brick Fortress Walls (חומות אבן ולבנים)
-            for (const wall of STATE.walls) {
-                drawFortressWall(wall);
+            // Fortress Walls
+            for (const w of WALLS) {
+                drawFortressWall(w);
             }
 
             // Shockwaves
             for (const sw of STATE.shockwaves) {
-                ctx.save();
-                ctx.globalAlpha = Math.max(0, sw.life / sw.maxLife) * 0.7;
+                const alpha = Math.max(0, sw.life / sw.maxLife);
                 ctx.strokeStyle = sw.color;
-                ctx.lineWidth = 3;
+                ctx.globalAlpha = alpha * 0.75;
+                ctx.lineWidth = 4;
                 ctx.beginPath();
                 ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
                 ctx.stroke();
-                ctx.restore();
+                ctx.globalAlpha = 1;
             }
 
-            // Bullets with Glowing Trails
+            // Bullets
             for (const b of STATE.bullets) {
-                ctx.save();
-                const isBlue = b.team === 'blue';
-                const trailX = b.x - b.vx * 0.032;
-                const trailY = b.y - b.vy * 0.032;
-                const grad = ctx.createLinearGradient(trailX, trailY, b.x, b.y);
-                grad.addColorStop(0, 'rgba(255,255,255,0)');
-                grad.addColorStop(1, isBlue ? '#2563eb' : '#dc2626');
-                ctx.strokeStyle = grad;
+                ctx.strokeStyle = b.team === 'blue' ? 'rgba(59, 130, 246, 0.45)' : 'rgba(239, 68, 68, 0.45)';
                 ctx.lineWidth = 5;
-                ctx.lineCap = 'round';
                 ctx.beginPath();
-                ctx.moveTo(trailX, trailY);
+                ctx.moveTo(b.prevX, b.prevY);
                 ctx.lineTo(b.x, b.y);
                 ctx.stroke();
 
-                ctx.fillStyle = '#f59e0b';
-                ctx.strokeStyle = '#0f172a';
-                ctx.lineWidth = 1.5;
+                ctx.fillStyle = b.team === 'blue' ? '#1d4ed8' : '#dc2626';
                 ctx.beginPath();
-                ctx.arc(b.x, b.y, 4.5, 0, Math.PI * 2);
+                ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
                 ctx.fill();
-                ctx.stroke();
-                ctx.restore();
+
+                ctx.fillStyle = '#fef08a';
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.radius * 0.5, 0, Math.PI * 2);
+                ctx.fill();
             }
 
-            // Units (Armored Tactical Vehicles)
-            for (const unit of STATE.units) {
-                if (unit.lives <= 0) continue;
-                const isBlue = unit.team === 'blue';
-
-                ctx.save();
-                ctx.translate(unit.x, unit.y);
-
-                // Forward Headlight Cone
-                ctx.save();
-                ctx.rotate(unit.angle);
-                const beamGrad = ctx.createLinearGradient(16, 0, 125, 0);
-                beamGrad.addColorStop(0, isBlue ? 'rgba(37, 99, 235, 0.22)' : 'rgba(220, 38, 38, 0.20)');
-                beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-                ctx.fillStyle = beamGrad;
-                ctx.beginPath();
-                ctx.moveTo(16, -9);
-                ctx.lineTo(125, -42);
-                ctx.lineTo(125, 42);
-                ctx.lineTo(16, 9);
-                ctx.closePath();
-                ctx.fill();
-                ctx.restore();
-
-                // Invulnerability Shield Bubble
-                if (unit.invulnTimer > 0) {
-                    ctx.save();
-                    ctx.strokeStyle = '#0284c7';
-                    ctx.fillStyle = 'rgba(2, 132, 199, 0.16)';
-                    ctx.lineWidth = 2.5;
-                    ctx.beginPath();
-                    ctx.arc(0, 0, unit.radius + 9 + Math.sin(performance.now() * 0.02) * 2, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.stroke();
-                    ctx.restore();
-                }
-
-                // Local Player Ring
-                if (unit.isLocalPlayer) {
-                    ctx.strokeStyle = 'rgba(217, 119, 6, 0.75)';
-                    ctx.lineWidth = 2.5;
-                    ctx.setLineDash([6, 4]);
-                    ctx.beginPath();
-                    ctx.arc(0, 0, unit.radius + 8, 0, Math.PI * 2);
-                    ctx.stroke();
-                    ctx.setLineDash([]);
-                }
-
-                // Hull Rotation
-                ctx.save();
-                ctx.rotate(unit.angle);
-
-                // Drop Shadow
-                ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-                ctx.fillRect(-20, -17 + 5, 42, 36);
-
-                // Animated Treads / Wheels
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(-22, -22, 44, 7);
-                ctx.fillRect(-22, 15, 44, 7);
-                ctx.fillStyle = '#64748b';
-                const treadOffset = ((unit.wheelPhase % 8) + 8) % 8;
-                for (let tx = -20 + treadOffset; tx < 20; tx += 8) {
-                    ctx.fillRect(tx, -21, 3, 5);
-                    ctx.fillRect(tx, 16, 3, 5);
-                }
-
-                // Main Hull Body
-                ctx.fillStyle = unit.hitFlash > 0 ? '#ffffff' : (isBlue ? '#2563eb' : '#dc2626');
-                ctx.strokeStyle = '#0f172a';
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                ctx.roundRect(-20, -16, 40, 32, 7);
-                ctx.fill();
-                ctx.stroke();
-
-                // Front Bow Chevron & Reverse Taillights
-                ctx.fillStyle = '#facc15';
-                ctx.beginPath();
-                ctx.moveTo(21, 0);
-                ctx.lineTo(13, -6);
-                ctx.lineTo(13, 6);
-                ctx.closePath();
-                ctx.fill();
-
-                if (unit.throttle < -0.05) {
-                    ctx.fillStyle = '#ef4444';
-                    ctx.fillRect(-22, -13, 3, 6);
-                    ctx.fillRect(-22, 7, 3, 6);
-                }
-                ctx.restore();
-
-                // Turret & Recoiling Cannon
-                ctx.save();
-                ctx.rotate(unit.turretAngle);
-                const recoil = unit.recoilOffset || 0;
-
-                ctx.fillStyle = '#334155';
-                ctx.strokeStyle = '#0f172a';
-                ctx.lineWidth = 1.5;
-                ctx.fillRect(6 - recoil, -4.5, 24, 9);
-                ctx.strokeRect(6 - recoil, -4.5, 24, 9);
-
-                // Muzzle Flash
-                if (unit.muzzleFlash > 0) {
-                    ctx.fillStyle = '#f59e0b';
-                    ctx.beginPath();
-                    ctx.arc(34 - recoil, 0, 9, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-
-                // Turret Dome
-                ctx.fillStyle = isBlue ? '#1d4ed8' : '#b91c1c';
-                ctx.strokeStyle = '#f8fafc';
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                ctx.arc(0, 0, 12, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.stroke();
-                ctx.restore();
-
-                // Overhead Name & 3 Hearts Bar (High-contrast outline for light background)
-                ctx.font = '800 13px Rubik, sans-serif';
-                ctx.textAlign = 'center';
-                ctx.lineWidth = 3.5;
-                ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-                ctx.strokeText(unit.name, 0, -37);
-                ctx.fillStyle = '#0f172a';
-                ctx.fillText(unit.name, 0, -37);
-
-                const heartSpacing = 12;
-                const startX = -((unit.maxLives - 1) * heartSpacing) / 2;
-                for (let h = 0; h < unit.maxLives; h++) {
-                    ctx.fillStyle = h < unit.lives ? '#dc2626' : '#94a3b8';
-                    ctx.beginPath();
-                    ctx.arc(startX + h * heartSpacing, -27, 4.2, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-
-                // Proportional Reload Bar under Unit
-                if (unit.isReloading && unit.reloadDuration > 0) {
-                    const pct = Math.max(0, Math.min(1, 1 - unit.reloadTimer / unit.reloadDuration));
-                    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-                    ctx.fillRect(-20, 27, 40, 5);
-                    ctx.fillStyle = '#f59e0b';
-                    ctx.fillRect(-20, 27, 40 * pct, 5);
-                }
-
-                ctx.restore();
+            // Tanks
+            for (const u of STATE.units) {
+                if (u.alive) drawTankUnit(u);
             }
 
             // Particles
             for (const p of STATE.particles) {
-                ctx.save();
                 ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
                 ctx.fillStyle = p.color;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
                 ctx.fill();
-                ctx.restore();
             }
+            ctx.globalAlpha = 1;
 
-            // Floating Elimination Callouts ("נוב!", "חלש!", "פסיכו!", "טראיירד מזיע!")
-            for (const fc of STATE.floatingCallouts) {
+            // Floating Elimination Taunts ("נוב", "חלש", "פסיכו", "טראיירד מזיע")
+            for (const ft of STATE.floatingTexts) {
+                const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
                 ctx.save();
-                const alpha = fc.life < 0.4 ? Math.max(0, fc.life / 0.4) : 1;
-                ctx.globalAlpha = alpha;
-                ctx.translate(fc.x, fc.y);
-                ctx.scale(fc.scale, fc.scale);
-                ctx.font = '900 24px Rubik, sans-serif';
+                ctx.globalAlpha = Math.max(0, alpha);
+                ctx.font = '900 22px Rubik, sans-serif';
                 ctx.textAlign = 'center';
                 ctx.lineWidth = 5;
-                ctx.strokeStyle = fc.stroke;
-                ctx.strokeText(fc.text, 0, 0);
-                ctx.fillStyle = fc.color;
-                ctx.fillText(fc.text, 0, 0);
+                ctx.strokeStyle = '#0f172a';
+                ctx.strokeText(ft.text, ft.x, ft.y);
+                ctx.fillStyle = ft.color;
+                ctx.fillText(ft.text, ft.x, ft.y);
                 ctx.restore();
             }
 
-            ctx.restore();
             ctx.restore();
         }
 
-        function gameLoop(now) {
-            if (!STATE.running) return;
-            const dt = Math.min(0.05, (now - STATE.lastTime) / 1000);
-            STATE.lastTime = now;
-            update(dt, now);
+        function gameLoop(timestamp) {
+            if (!STATE.lastTime) STATE.lastTime = timestamp;
+            const dt = Math.min(0.05, (timestamp - STATE.lastTime) / 1000);
+            STATE.lastTime = timestamp;
+
+            update(dt);
             render();
+            if (STATE.screen === 'playing') {
+                syncLocalPlayerToFirestore(timestamp);
+            }
             requestAnimationFrame(gameLoop);
         }
 
-        // --- HUD & WIN CONDITION ---
+        // --- HUD & WIN / LEADERBOARD MANAGEMENT ---
         function updateHUD() {
-            const blueAlive = STATE.units.filter(u => u.team === 'blue' && u.lives > 0).length;
-            const redAlive = STATE.units.filter(u => u.team === 'red' && u.lives > 0).length;
+            const blueAlive = STATE.units.filter(u => u.team === 'blue' && u.alive).length;
+            const redAlive = STATE.units.filter(u => u.team === 'red' && u.alive).length;
             document.getElementById('blue-alive').textContent = blueAlive;
             document.getElementById('red-alive').textContent = redAlive;
 
-            const localPlayer = STATE.units.find(u => u.isLocalPlayer);
+            const me = STATE.units.find(u => u.isLocalPlayer);
+            if (!me) return;
+
+            // Hearts
             const heartsContainer = document.getElementById('player-hearts');
-            if (localPlayer && heartsContainer) {
-                let heartsHTML = '';
-                for (let i = 0; i < 3; i++) {
-                    heartsHTML += i < localPlayer.lives
-                        ? '<span class="text-sm sm:text-base">❤️</span>'
-                        : '<span class="text-sm sm:text-base opacity-30">🖤</span>';
-                }
-                heartsContainer.innerHTML = heartsHTML;
+            let heartsHtml = '';
+            for (let i = 0; i < me.maxLives; i++) {
+                heartsHtml += `<span class="text-sm sm:text-base">${i < me.lives ? '❤️' : '🖤'}</span>`;
+            }
+            heartsContainer.innerHTML = heartsHtml;
+
+            // Ammo pips & proportional reload countdown
+            const pipsEl = document.getElementById('hud-ammo-pips');
+            const ammoTextEl = document.getElementById('hud-ammo-text');
+            const fireBtnAmmoEl = document.getElementById('fire-btn-ammo');
+            let pipsHtml = '';
+            for (let i = 0; i < me.maxAmmo; i++) {
+                const filled = i < me.ammo;
+                pipsHtml += `<span class="w-1.5 h-3 rounded-sm ${filled ? 'bg-sky-400' : 'bg-slate-700'}"></span>`;
+            }
+            pipsEl.innerHTML = pipsHtml;
+
+            if (me.isReloading) {
+                const rem = Math.max(0, me.reloadTimer).toFixed(1);
+                ammoTextEl.textContent = `טוען ${rem}s`;
+                if (fireBtnAmmoEl) fireBtnAmmoEl.textContent = `${rem}s`;
+            } else {
+                ammoTextEl.textContent = `${me.ammo}/${me.maxAmmo}`;
+                if (fireBtnAmmoEl) fireBtnAmmoEl.textContent = `${me.ammo}/${me.maxAmmo}`;
             }
 
-            // Update 360° Compass & Gear Indicator + Magazine / Proportional Reload HUD
-            if (localPlayer) {
-                const deg = Math.round(((localPlayer.angle * 180 / Math.PI) % 360 + 360) % 360);
-                document.getElementById('hud-heading-deg').textContent = `${deg}°`;
-                const gearEl = document.getElementById('hud-gear-badge');
-                if (localPlayer.throttle > 0.1) {
-                    gearEl.textContent = 'קדימה';
-                    gearEl.className = 'text-[10px] px-1.5 rounded bg-emerald-950 text-emerald-300';
-                } else if (localPlayer.throttle < -0.1) {
-                    gearEl.textContent = 'רוורס';
-                    gearEl.className = 'text-[10px] px-1.5 rounded bg-rose-950 text-rose-300';
-                } else {
-                    gearEl.textContent = 'סבסוב';
-                    gearEl.className = 'text-[10px] px-1.5 rounded bg-slate-800 text-amber-300';
-                }
-
-                // Ammo Pips & Proportional Reload Countdown
-                const pipsContainer = document.getElementById('hud-ammo-pips');
-                const ammoText = document.getElementById('hud-ammo-text');
-                const fireBtnAmmo = document.getElementById('fire-btn-ammo');
-                const ammoBadge = document.getElementById('hud-ammo-badge');
-
-                if (pipsContainer && ammoText) {
-                    pipsContainer.innerHTML = '';
-                    for (let i = 0; i < localPlayer.maxAmmo; i++) {
-                        const pip = document.createElement('span');
-                        const filled = i < localPlayer.ammo;
-                        pip.className = `inline-block w-1.5 h-3 rounded-sm ${filled ? 'bg-sky-400' : (localPlayer.isReloading ? 'bg-amber-500/40 animate-pulse' : 'bg-slate-700')}`;
-                        pipsContainer.appendChild(pip);
-                    }
-
-                    if (localPlayer.isReloading) {
-                        const rem = Math.max(0.1, localPlayer.reloadTimer).toFixed(1);
-                        ammoText.textContent = `טוען ${rem}s`;
-                        ammoText.className = 'text-amber-300 font-extrabold';
-                        if (ammoBadge) ammoBadge.classList.replace('border-sky-500/40', 'border-amber-500/60');
-                        if (fireBtnAmmo) fireBtnAmmo.textContent = `🔄 ${rem}s`;
-                    } else {
-                        ammoText.textContent = `${localPlayer.ammo}/${localPlayer.maxAmmo}`;
-                        ammoText.className = 'text-sky-300 font-extrabold';
-                        if (ammoBadge) ammoBadge.classList.replace('border-amber-500/60', 'border-sky-500/40');
-                        if (fireBtnAmmo) fireBtnAmmo.textContent = `${localPlayer.ammo}/${localPlayer.maxAmmo}`;
-                    }
-                }
-            }
+            // Compass degrees & Gear inside dropdown
+            const deg = Math.round(((me.angle * 180 / Math.PI) % 360 + 360) % 360);
+            const degEl = document.getElementById('hud-heading-deg');
+            const gearEl = document.getElementById('hud-gear-badge');
+            if (degEl) degEl.textContent = `${deg}°`;
+            if (gearEl) gearEl.textContent = me.gearLabel || 'סבסוב';
         }
 
         function checkWinCondition() {
-            const blueAlive = STATE.units.filter(u => u.team === 'blue' && u.lives > 0).length;
-            const redAlive = STATE.units.filter(u => u.team === 'red' && u.lives > 0).length;
+            if (STATE.screen !== 'playing') return;
+            const blueAlive = STATE.units.filter(u => u.team === 'blue' && u.alive).length;
+            const redAlive = STATE.units.filter(u => u.team === 'red' && u.alive).length;
 
             if (blueAlive === 0 || redAlive === 0) {
-                STATE.running = false;
-                const blueWon = redAlive === 0 && blueAlive > 0;
-                sfx.playVictory();
-                setTimeout(() => showEndLeaderboard(blueWon), 550);
+                const winningTeam = blueAlive > 0 ? 'blue' : 'red';
+                showVictoryScreen(winningTeam);
             }
         }
 
-        // --- POST-MATCH LEADERBOARD & MVP AWARDS ---
-        function showEndLeaderboard(blueWon) {
-            document.getElementById('hud').classList.add('hidden');
+        function showVictoryScreen(winningTeam) {
+            STATE.screen = 'end';
+            sfx.playVictory();
             document.getElementById('controls-layer').classList.add('hidden');
+            document.getElementById('hud-dropdown-column').classList.add('hidden');
 
             const endScreen = document.getElementById('end-screen');
             const endTitle = document.getElementById('end-title');
             const endIcon = document.getElementById('end-icon');
 
-            if (blueWon) {
+            if (winningTeam === 'blue') {
                 endIcon.textContent = '🏆';
                 endTitle.textContent = 'ניצחון לקבוצה הכחולה!';
                 endTitle.className = 'text-2xl sm:text-3xl font-black mb-1 text-blue-400';
             } else {
-                endIcon.textContent = '💥';
+                endIcon.textContent = '🔥';
                 endTitle.textContent = 'ניצחון לקבוצה האדומה!';
-                endTitle.className = 'text-2xl sm:text-3xl font-black mb-1 text-red-400';
+                endTitle.className = 'text-2xl sm:text-3xl font-black mb-1 text-rose-400';
             }
 
-            const ranked = STATE.units.map(u => {
-                const accuracy = u.stats.shots > 0 ? Math.round((u.stats.hits / u.stats.shots) * 100) : 0;
-                const score = (u.stats.kills * 150) + (u.stats.hits * 40) + (u.lives * 60);
-                return { ...u, accuracy, score };
-            }).sort((a, b) => b.score - a.score || b.stats.kills - a.stats.kills || b.stats.hits - a.stats.hits);
+            // Sort units by score
+            const ranked = [...STATE.units].map(u => {
+                const acc = u.stats.shots > 0 ? Math.round((u.stats.hits / u.stats.shots) * 100) : 0;
+                const score = u.stats.kills * 150 + u.stats.hits * 25 + u.lives * 50;
+                return { ...u, acc, score };
+            }).sort((a, b) => b.score - a.score);
 
-            const topKiller = [...ranked].sort((a, b) => b.stats.kills - a.stats.kills)[0];
-            const topSharpshooter = [...ranked].filter(u => u.stats.shots >= 2).sort((a, b) => b.accuracy - a.accuracy)[0] || ranked[0];
-            const topDamage = [...ranked].sort((a, b) => b.stats.damage - a.stats.damage)[0];
-            const topSurvivor = [...ranked].sort((a, b) => b.lives - a.lives || (b.stats.eliminatedAt || Infinity) - (a.stats.eliminatedAt || Infinity))[0];
+            // MVP Badges
+            const topKills = [...ranked].sort((a, b) => b.stats.kills - a.stats.kills)[0];
+            const topAcc = [...ranked].sort((a, b) => b.acc - a.acc)[0];
+            const topDmg = [...ranked].sort((a, b) => b.stats.damage - a.stats.damage)[0];
+            const topSurvivor = [...ranked].sort((a, b) => b.lives - a.lives)[0];
 
             const badges = [
-                { icon: '💀', title: 'המחסל הראשי', player: topKiller?.name || '-', stat: `${topKiller?.stats.kills || 0} הריגות` },
-                { icon: '🎯', title: 'הצלף המדויק', player: topSharpshooter?.name || '-', stat: `${topSharpshooter?.accuracy || 0}% דיוק` },
-                { icon: '💥', title: 'מכונת נזק', player: topDamage?.name || '-', stat: `${topDamage?.stats.damage || 0} נזק` },
-                { icon: '🛡️', title: 'השורד האחרון', player: topSurvivor?.name || '-', stat: `${topSurvivor?.lives || 0}/3 חיים` }
+                { icon: '💀', label: 'המחסל הראשי', name: topKills?.name || '-', val: `${topKills?.stats.kills || 0} הריגות` },
+                { icon: '🎯', label: 'הצלף המדויק', name: topAcc?.name || '-', val: `${topAcc?.acc || 0}% דיוק` },
+                { icon: '💥', label: 'מכונת נזק', name: topDmg?.name || '-', val: `${topDmg?.stats.damage || 0} נזק` },
+                { icon: '🛡️', label: 'השורד האחרון', name: topSurvivor?.name || '-', val: `${topSurvivor?.lives || 0} חיים` }
             ];
 
-            const badgesContainer = document.getElementById('mvp-badges-container');
-            badgesContainer.innerHTML = badges.map(b => `
+            document.getElementById('mvp-badges-container').innerHTML = badges.map(b => `
                 <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-2.5 text-center">
                     <div class="text-xl mb-0.5">${b.icon}</div>
-                    <div class="text-[10px] font-bold text-amber-400">${b.title}</div>
-                    <div class="text-xs font-extrabold text-white truncate">${b.player}</div>
-                    <div class="text-[10px] text-slate-400">${b.stat}</div>
+                    <div class="text-[10px] text-slate-400 font-bold">${b.label}</div>
+                    <div class="text-xs font-extrabold text-white truncate">${b.name}</div>
+                    <div class="text-[10px] text-amber-400 font-bold">${b.val}</div>
                 </div>
             `).join('');
 
-            const tbody = document.getElementById('leaderboard-tbody');
-            tbody.innerHTML = ranked.map((u, idx) => {
-                const rankMedal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}`;
-                const teamDot = u.team === 'blue' ? '🔵' : '🔴';
-                const rowHighlight = u.isLocalPlayer ? 'bg-blue-950/40 font-bold' : '';
-                return `
-                    <tr class="${rowHighlight} hover:bg-slate-900/60">
-                        <td class="py-2.5 px-2.5 font-extrabold">${rankMedal}</td>
-                        <td class="py-2.5 px-2.5 whitespace-nowrap">
-                            <span>${teamDot}</span>
-                            <span class="text-white">${u.name}</span>
-                            ${u.isLocalPlayer ? '<span class="text-[10px] bg-blue-600/30 text-blue-300 px-1.5 py-0.5 rounded-full mr-1">אתה</span>' : ''}
-                        </td>
-                        <td class="py-2.5 px-2 text-center font-extrabold text-rose-400">${u.stats.kills}</td>
-                        <td class="py-2.5 px-2 text-center text-slate-200">${u.stats.hits}/${u.stats.shots}</td>
-                        <td class="py-2.5 px-2 text-center text-emerald-400">${u.accuracy}%</td>
-                        <td class="py-2.5 px-2 text-center text-slate-300">${u.stats.damage}</td>
-                        <td class="py-2.5 px-2 text-center">${'❤️'.repeat(u.lives)}${'🖤'.repeat(3 - u.lives)}</td>
-                        <td class="py-2.5 px-2.5 text-center font-black text-amber-400">${u.score}</td>
-                    </tr>
-                `;
-            }).join('');
+            document.getElementById('leaderboard-tbody').innerHTML = ranked.map((u, idx) => `
+                <tr class="${u.isLocalPlayer ? 'bg-blue-950/40' : ''}">
+                    <td class="py-2.5 px-2.5 font-black ${idx === 0 ? 'text-amber-400' : 'text-slate-400'}">${idx + 1}</td>
+                    <td class="py-2.5 px-2.5 font-bold">
+                        <span class="inline-block w-2 h-2 rounded-full ml-1 ${u.team === 'blue' ? 'bg-blue-400' : 'bg-rose-500'}"></span>
+                        <span class="text-white">${u.name}</span>
+                        ${u.isLocalPlayer ? '<span class="text-[10px] text-amber-300 mr-1">(אתה)</span>' : ''}
+                    </td>
+                    <td class="py-2.5 px-2 text-center font-extrabold text-white">${u.stats.kills}</td>
+                    <td class="py-2.5 px-2 text-center text-slate-300">${u.stats.hits}</td>
+                    <td class="py-2.5 px-2 text-center text-slate-300">${u.acc}%</td>
+                    <td class="py-2.5 px-2 text-center text-slate-300">${u.stats.damage}</td>
+                    <td class="py-2.5 px-2 text-center">${u.lives > 0 ? '❤️'.repeat(u.lives) : '💀'}</td>
+                    <td class="py-2.5 px-2.5 text-center font-black text-amber-400">${u.score}</td>
+                </tr>
+            `).join('');
 
             endScreen.classList.remove('hidden');
         }
 
-        // --- ONLINE ROOMS & REAL-TIME SYNC (FIRESTORE) ---
-        function generateRoomCode() {
-            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-            let code = '';
-            for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-            return code;
-        }
-
-        function getRoomDocRef(code) {
-            return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
-        }
-
-        async function createOnlineRoom() {
-            if (!db || !currentUser) {
-                showToast('ממתין לחיבור לשרת המקוון...', '⏳');
-                return;
-            }
-            const code = generateRoomCode();
-            const playerName = document.getElementById('player-name-input').value.trim() || 'מפקד_1';
-
-            const roomPayload = {
-                code,
-                hostUid: currentUser.uid,
-                status: 'lobby',
-                matchId: 0,
-                fillBots: true,
-                music: arenaMusic.currentTrack ? {
-                    trackId: arenaMusic.currentTrack,
-                    title: arenaMusic.currentTitle,
-                    url: arenaMusic.currentUrl,
-                    djName: playerName,
-                    updatedAt: Date.now()
-                } : null,
-                createdAt: Date.now(),
-                players: {
-                    [currentUser.uid]: {
-                        uid: currentUser.uid,
-                        name: playerName,
-                        team: 'blue',
-                        x: 145,
-                        y: 500,
-                        angle: 0,
-                        turretAngle: 0,
-                        lives: 3
-                    }
-                }
-            };
-
-            try {
-                await setDoc(getRoomDocRef(code), roomPayload);
-                STATE.mode = 'online';
-                STATE.roomCode = code;
-                STATE.isHost = true;
-                subscribeToRoom(code);
-                showToast(`חדר ${code} נוצר! שתף את הקוד עם חברים`, '🎉');
-            } catch (err) {
-                console.error(err);
-                showToast('שגיאה ביצירת חדר מקוון', '❌');
-            }
-        }
-
-        async function joinOnlineRoom() {
-            if (!db || !currentUser) {
-                showToast('ממתין לחיבור לשרת המקוון...', '⏳');
-                return;
-            }
-            const code = document.getElementById('join-room-input').value.trim().toUpperCase();
-            if (code.length < 4) {
-                showToast('הזן קוד חדר תקין בן 4 תווים', '⚠️');
-                return;
-            }
-
-            try {
-                const snap = await getDoc(getRoomDocRef(code));
-                if (!snap.exists()) {
-                    showToast('חדר לא נמצא! בדוק את הקוד', '❌');
-                    return;
-                }
-                const data = snap.data();
-                const players = data.players || {};
-                const blueCount = Object.values(players).filter(p => p.team === 'blue').length;
-                const redCount = Object.values(players).filter(p => p.team === 'red').length;
-                const assignedTeam = blueCount <= redCount ? 'blue' : 'red';
-                const playerName = document.getElementById('player-name-input').value.trim() || 'חבר_קרב';
-
-                await updateDoc(getRoomDocRef(code), {
-                    [`players.${currentUser.uid}`]: {
-                        uid: currentUser.uid,
-                        name: playerName,
-                        team: assignedTeam,
-                        x: assignedTeam === 'blue' ? 145 : WORLD.width - 145,
-                        y: 500,
-                        angle: assignedTeam === 'blue' ? 0 : Math.PI,
-                        turretAngle: assignedTeam === 'blue' ? 0 : Math.PI,
-                        lives: 3
-                    }
-                });
-
-                STATE.mode = 'online';
-                STATE.roomCode = code;
-                STATE.isHost = data.hostUid === currentUser.uid;
-                subscribeToRoom(code);
-                showToast(`הצטרפת לחדר ${code}!`, '✅');
-            } catch (err) {
-                console.error(err);
-                showToast('שגיאה בהצטרפות לחדר', '❌');
-            }
-        }
-
-        function subscribeToRoom(code) {
-            if (STATE.roomUnsubscribe) STATE.roomUnsubscribe();
-
-            document.getElementById('online-entry-view').classList.add('hidden');
-            document.getElementById('online-lobby-view').classList.remove('hidden');
-            document.getElementById('lobby-room-code').textContent = code;
-
-            STATE.roomUnsubscribe = onSnapshot(getRoomDocRef(code), (snap) => {
-                if (!snap.exists()) {
-                    showToast('החדר נסגר ע"י המארח', 'ℹ️');
-                    leaveOnlineRoom();
-                    return;
-                }
-                const data = snap.data();
-                STATE.roomData = data;
-                STATE.isHost = currentUser && data.hostUid === currentUser.uid;
-
-                // Synchronize Shared Arena Music for all players in the room
-                if (data.music && data.music.updatedAt && data.music.updatedAt !== STATE.lastSyncedMusicAt) {
-                    STATE.lastSyncedMusicAt = data.music.updatedAt;
-                    if (data.music.trackId) {
-                        arenaMusic.playLocal(data.music.trackId, data.music.title, data.music.url || '', data.music.djName || '');
-                        showToast(`🎵 ${data.music.djName || 'שחקן'} הפעיל: ${data.music.title}`, '🎶');
-                    } else {
-                        arenaMusic.stopLocal();
-                    }
-                }
-
-                renderLobbyPlayers(data);
-
-                if (data.status === 'playing' && data.matchId && data.matchId !== STATE.lastBroadcastMatchId) {
-                    STATE.lastBroadcastMatchId = data.matchId;
-                    startMatchFromRoom(data);
-                }
-
-                if (STATE.running && data.players) {
-                    for (const [uid, pData] of Object.entries(data.players)) {
-                        if (currentUser && uid === currentUser.uid) continue;
-                        const remoteUnit = STATE.units.find(u => u.id === uid);
-                        if (remoteUnit) {
-                            remoteUnit.targetNetX = pData.x;
-                            remoteUnit.targetNetY = pData.y;
-                            remoteUnit.angle = pData.angle ?? remoteUnit.angle;
-                            remoteUnit.turretAngle = pData.turretAngle ?? remoteUnit.turretAngle;
-                            if (typeof pData.lives === 'number' && pData.lives < remoteUnit.lives) {
-                                remoteUnit.lives = pData.lives;
-                                checkWinCondition();
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
         function renderLobbyPlayers(data) {
             const players = Object.values(data.players || {});
+            const uid = getActiveUid();
+            STATE.isHost = data.hostId === uid;
+
             document.getElementById('lobby-player-count').textContent = `${players.length} שחקנים`;
-
-            const listEl = document.getElementById('lobby-players-list');
-            listEl.innerHTML = players.map(p => {
-                const badge = p.team === 'blue'
-                    ? '<span class="px-2 py-0.5 rounded-full bg-blue-600/30 text-blue-300 text-[10px] font-bold">כחולים 🔵</span>'
-                    : '<span class="px-2 py-0.5 rounded-full bg-red-600/30 text-red-300 text-[10px] font-bold">אדומים 🔴</span>';
-                const hostCrown = p.uid === data.hostUid ? '👑 ' : '';
-                return `
-                    <div class="flex items-center justify-between bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-xs">
-                        <span class="font-bold text-white">${hostCrown}${p.name}</span>
-                        ${badge}
-                    </div>
-                `;
-            }).join('');
-
             document.getElementById('host-lobby-controls').classList.toggle('hidden', !STATE.isHost);
             document.getElementById('guest-lobby-wait').classList.toggle('hidden', STATE.isHost);
-        }
 
-        async function switchLobbyTeam(newTeam) {
-            if (!STATE.roomCode || !currentUser || !db) return;
-            try {
-                await updateDoc(getRoomDocRef(STATE.roomCode), {
-                    [`players.${currentUser.uid}.team`]: newTeam
-                });
-            } catch (e) {
-                console.error(e);
-            }
-        }
-
-        async function leaveOnlineRoom() {
-            if (STATE.roomUnsubscribe) {
-                STATE.roomUnsubscribe();
-                STATE.roomUnsubscribe = null;
-            }
-            if (STATE.roomCode && currentUser && db) {
-                try {
-                    if (STATE.isHost) {
-                        await deleteDoc(getRoomDocRef(STATE.roomCode));
-                    } else {
-                        const snap = await getDoc(getRoomDocRef(STATE.roomCode));
-                        if (snap.exists()) {
-                            const players = { ...(snap.data().players || {}) };
-                            delete players[currentUser.uid];
-                            await updateDoc(getRoomDocRef(STATE.roomCode), { players });
-                        }
-                    }
-                } catch (e) {
-                    console.error(e);
-                }
-            }
-            STATE.mode = 'solo';
-            STATE.roomCode = null;
-            STATE.isHost = false;
-            STATE.lastBroadcastMatchId = null;
-            document.getElementById('online-lobby-view').classList.add('hidden');
-            document.getElementById('online-entry-view').classList.remove('hidden');
-            document.getElementById('hud-room-badge').classList.add('hidden');
+            const listEl = document.getElementById('lobby-players-list');
+            listEl.innerHTML = players.map(p => `
+                <div class="flex items-center justify-between bg-slate-900/90 border border-slate-800 px-3 py-1.5 rounded-xl text-xs">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full ${p.team === 'blue' ? 'bg-blue-400' : 'bg-rose-500'}"></span>
+                        <span class="font-bold text-white">${p.name}</span>
+                        ${p.uid === data.hostId ? '<span class="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">מארח</span>' : ''}
+                    </div>
+                    <span class="text-[11px] font-bold ${p.team === 'blue' ? 'text-blue-300' : 'text-rose-300'}">
+                        ${p.team === 'blue' ? 'כחולים' : 'אדומים'}
+                    </span>
+                </div>
+            `).join('');
         }
 
         async function syncLocalPlayerToFirestore(now) {
-            if (STATE.mode !== 'online' || !STATE.roomCode || !currentUser || !db) return;
+            if (STATE.mode !== 'online' || !STATE.roomCode) return;
             if (now - STATE.lastNetSync < 110) return;
             STATE.lastNetSync = now;
 
             const localUnit = STATE.units.find(u => u.isLocalPlayer);
             if (!localUnit) return;
+            const uid = getActiveUid();
 
-            try {
-                await updateDoc(getRoomDocRef(STATE.roomCode), {
-                    [`players.${currentUser.uid}.x`]: Math.round(localUnit.x),
-                    [`players.${currentUser.uid}.y`]: Math.round(localUnit.y),
-                    [`players.${currentUser.uid}.angle`]: Number(localUnit.angle.toFixed(2)),
-                    [`players.${currentUser.uid}.turretAngle`]: Number(localUnit.turretAngle.toFixed(2)),
-                    [`players.${currentUser.uid}.lives`]: localUnit.lives
+            if (cloudReady && db && currentUser) {
+                try {
+                    await updateDoc(getRoomDocRef(STATE.roomCode), {
+                        [`players.${uid}.x`]: Math.round(localUnit.x),
+                        [`players.${uid}.y`]: Math.round(localUnit.y),
+                        [`players.${uid}.angle`]: Number(localUnit.angle.toFixed(2)),
+                        [`players.${uid}.turretAngle`]: Number(localUnit.turretAngle.toFixed(2)),
+                        [`players.${uid}.lives`]: localUnit.lives
+                    });
+                } catch (e) {}
+            } else if (STATE.roomData && STATE.roomData.players && STATE.roomData.players[uid]) {
+                Object.assign(STATE.roomData.players[uid], {
+                    x: Math.round(localUnit.x),
+                    y: Math.round(localUnit.y),
+                    angle: Number(localUnit.angle.toFixed(2)),
+                    turretAngle: Number(localUnit.turretAngle.toFixed(2)),
+                    lives: localUnit.lives
                 });
-            } catch (e) {
-                // Ignore transient network sync errors
+                saveLocalRoom(STATE.roomCode, STATE.roomData);
             }
         }
 
-        function startSoloGame() {
+        // --- ARENA LAUNCH & CONTROL LAYOUT ---
+        function applyControlLayout() {
+            document.getElementById('ctrl-unified-right').classList.toggle('hidden', STATE.controlMode !== 'unified360');
+            document.getElementById('ctrl-dual-right').classList.toggle('hidden', STATE.controlMode !== 'dual');
+            document.getElementById('ctrl-yaw-right').classList.toggle('hidden', STATE.controlMode !== 'yaw_buttons');
+
+            const labels = {
+                unified360: 'סבסוב ישיר לפי הגלגלת',
+                dual: "ג'ויסטיק כפול 360°",
+                yaw_buttons: 'סטיק + כפתורי סבסוב'
+            };
+            document.getElementById('current-control-label').textContent = labels[STATE.controlMode] || labels.unified360;
+
+            document.querySelectorAll('.ctrl-opt-btn').forEach(btn => {
+                const active = btn.dataset.control === STATE.controlMode;
+                btn.classList.toggle('border-2', active);
+                btn.classList.toggle('border-blue-500', active);
+                btn.classList.toggle('bg-blue-600/20', active);
+                btn.classList.toggle('border-slate-700', !active);
+                btn.classList.toggle('bg-slate-800/60', !active);
+            });
+        }
+
+        function launchArenaUI() {
             sfx.init();
+            resizeCanvas();
+            STATE.screen = 'playing';
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('end-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            document.getElementById('controls-layer').classList.remove('hidden');
+
+            const roomBadge = document.getElementById('hud-room-badge');
+            if (STATE.mode === 'online' && STATE.roomCode) {
+                roomBadge.classList.remove('hidden');
+                document.getElementById('hud-room-code').textContent = STATE.roomCode;
+            } else {
+                roomBadge.classList.add('hidden');
+            }
+
+            applyControlLayout();
+            updateHUD();
+        }
+
+        function startSoloGame() {
             STATE.mode = 'solo';
-            STATE.bullets = [];
-            STATE.particles = [];
-            STATE.tracks = [];
-            STATE.shockwaves = [];
-            STATE.floatingCallouts = [];
-            document.getElementById('hud-room-badge').classList.add('hidden');
-            buildArenaWalls();
             spawnSoloTeams(STATE.teamSize);
             launchArenaUI();
         }
 
-        function startMatchFromRoom(roomData) {
-            sfx.init();
-            STATE.mode = 'online';
-            STATE.bullets = [];
-            STATE.particles = [];
-            STATE.tracks = [];
-            STATE.shockwaves = [];
-            STATE.floatingCallouts = [];
-            const roomBadge = document.getElementById('hud-room-badge');
-            roomBadge.classList.remove('hidden');
-            document.getElementById('hud-room-code').textContent = STATE.roomCode || '----';
-            buildArenaWalls();
-            spawnOnlineTeams(roomData);
-            launchArenaUI();
-        }
+        // --- VIRTUAL JOYSTICK & TOUCH BINDINGS ---
+        function bindJoystick(zoneId, knobId, stickState) {
+            const zone = document.getElementById(zoneId);
+            const knob = document.getElementById(knobId);
+            if (!zone || !knob) return;
 
-        function launchArenaUI() {
-            resizeCanvas();
-            document.getElementById('start-screen').classList.add('hidden');
-            document.getElementById('end-screen').classList.add('hidden');
-            document.getElementById('settings-modal').classList.add('hidden');
-            document.getElementById('music-modal').classList.add('hidden');
-            document.getElementById('hud-dropdown-column').classList.add('hidden');
-            document.getElementById('hud').classList.remove('hidden');
-            document.getElementById('controls-layer').classList.remove('hidden');
-            applyControlSchemeUI();
+            const maxDist = 44;
 
-            const localPlayer = STATE.units.find(u => u.isLocalPlayer) || STATE.units[0];
-            if (localPlayer) {
-                const zoom = STATE.camera.zoom || 0.72;
-                const dpr = STATE.camera.dpr || 1;
-                const viewW = (canvas.width / dpr) / zoom;
-                const viewH = (canvas.height / dpr) / zoom;
-                STATE.camera.x = localPlayer.x - viewW / 2;
-                STATE.camera.y = localPlayer.y - viewH / 2;
+            function updateStick(clientX, clientY) {
+                const rect = zone.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                let dx = clientX - cx;
+                let dy = clientY - cy;
+                const dist = Math.hypot(dx, dy);
+                if (dist > maxDist) {
+                    dx = (dx / dist) * maxDist;
+                    dy = (dy / dist) * maxDist;
+                }
+                knob.style.transform = `translate(${dx}px, ${dy}px)`;
+                stickState.dx = dx / maxDist;
+                stickState.dy = dy / maxDist;
             }
 
-            updateHUD();
-            STATE.running = true;
-            STATE.lastTime = performance.now();
-            requestAnimationFrame(gameLoop);
-        }
-
-        function returnToMainMenu() {
-            STATE.running = false;
-            document.getElementById('hud').classList.add('hidden');
-            document.getElementById('controls-layer').classList.add('hidden');
-            document.getElementById('end-screen').classList.add('hidden');
-            document.getElementById('start-screen').classList.remove('hidden');
-        }
-
-        // --- UI EVENT LISTENERS ---
-        const hudDropdown = document.getElementById('hud-dropdown-column');
-        const hudMenuToggle = document.getElementById('hud-menu-toggle');
-        hudMenuToggle.addEventListener('click', (e) => {
-            e.stopPropagation();
-            hudDropdown.classList.toggle('hidden');
-        });
-        document.addEventListener('click', (e) => {
-            if (!hudDropdown.classList.contains('hidden') && !hudDropdown.contains(e.target) && !hudMenuToggle.contains(e.target)) {
-                hudDropdown.classList.add('hidden');
+            function resetStick() {
+                stickState.active = false;
+                stickState.id = null;
+                stickState.dx = 0;
+                stickState.dy = 0;
+                knob.style.transform = 'translate(0px, 0px)';
             }
-        });
-        hudDropdown.querySelectorAll('button').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (btn.id !== 'hud-sound-btn') hudDropdown.classList.add('hidden');
+
+            zone.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                sfx.init();
+                const t = e.changedTouches[0];
+                stickState.active = true;
+                stickState.id = t.identifier;
+                updateStick(t.clientX, t.clientY);
+            }, { passive: false });
+
+            zone.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.identifier === stickState.id) {
+                        updateStick(t.clientX, t.clientY);
+                    }
+                }
+            }, { passive: false });
+
+            zone.addEventListener('touchend', (e) => {
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === stickState.id) resetStick();
+                }
             });
+            zone.addEventListener('touchcancel', resetStick);
+
+            // Mouse fallback for desktop testing
+            zone.addEventListener('mousedown', (e) => {
+                sfx.init();
+                stickState.active = true;
+                updateStick(e.clientX, e.clientY);
+            });
+            window.addEventListener('mousemove', (e) => {
+                if (stickState.active && stickState.id === null) updateStick(e.clientX, e.clientY);
+            });
+            window.addEventListener('mouseup', () => {
+                if (stickState.active && stickState.id === null) resetStick();
+            });
+        }
+
+        bindJoystick('joystick-left', 'knob-left', input.leftStick);
+        bindJoystick('ctrl-dual-right', 'knob-right', input.rightStick);
+
+        function bindHoldButton(btnId, onChange) {
+            const btn = document.getElementById(btnId);
+            if (!btn) return;
+            const press = (e) => {
+                e.preventDefault();
+                sfx.init();
+                btn.classList.add('pressed');
+                onChange(true);
+            };
+            const release = (e) => {
+                if (e) e.preventDefault();
+                btn.classList.remove('pressed');
+                onChange(false);
+            };
+            btn.addEventListener('touchstart', press, { passive: false });
+            btn.addEventListener('touchend', release);
+            btn.addEventListener('touchcancel', release);
+            btn.addEventListener('mousedown', press);
+            btn.addEventListener('mouseup', release);
+            btn.addEventListener('mouseleave', release);
+        }
+
+        bindHoldButton('btn-unified-fire', (val) => { input.firePressed = val; });
+        bindHoldButton('btn-yaw-fire', (val) => { input.firePressed = val; });
+        bindHoldButton('btn-yaw-left', (val) => { input.yawLeftPressed = val; });
+        bindHoldButton('btn-yaw-right', (val) => { input.yawRightPressed = val; });
+
+        ['btn-unified-reload', 'btn-yaw-reload', 'hud-reload-btn'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.addEventListener('click', () => {
+                    const me = STATE.units.find(u => u.isLocalPlayer);
+                    if (me) startUnitReload(me);
+                    document.getElementById('hud-dropdown-column').classList.add('hidden');
+                });
+            }
         });
 
+        // Keyboard support
+        window.addEventListener('keydown', (e) => {
+            input.keys[e.code] = true;
+            if (e.code === 'KeyR') {
+                const me = STATE.units.find(u => u.isLocalPlayer);
+                if (me) startUnitReload(me);
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            input.keys[e.code] = false;
+        });
+
+        // --- UI & MODAL EVENT LISTENERS ---
+        document.getElementById('hud-menu-toggle').addEventListener('click', (e) => {
+            e.stopPropagation();
+            document.getElementById('hud-dropdown-column').classList.toggle('hidden');
+        });
+
+        document.addEventListener('click', (e) => {
+            const dropdown = document.getElementById('hud-dropdown-column');
+            const toggleBtn = document.getElementById('hud-menu-toggle');
+            if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target) && !toggleBtn.contains(e.target)) {
+                dropdown.classList.add('hidden');
+            }
+        });
+
+        // Mode Tabs (Solo vs Online)
         document.getElementById('tab-solo').addEventListener('click', () => {
             document.getElementById('tab-solo').className = 'py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs sm:text-sm shadow transition';
             document.getElementById('tab-online').className = 'py-2.5 rounded-xl text-slate-400 hover:text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5';
@@ -2819,6 +2680,7 @@
             document.getElementById('panel-solo').classList.add('hidden');
         });
 
+        // Solo Team Size Selection
         document.querySelectorAll('.mode-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 document.querySelectorAll('.mode-btn').forEach(b => {
@@ -2826,18 +2688,18 @@
                     b.classList.add('border', 'border-slate-700', 'bg-slate-800/60', 'text-slate-300');
                 });
                 btn.classList.add('selected', 'border-2', 'border-blue-500', 'bg-blue-600/20', 'text-white');
-                btn.classList.remove('border-slate-700', 'bg-slate-800/60', 'text-slate-300');
-                STATE.teamSize = parseInt(btn.dataset.size, 10);
+                btn.classList.remove('border', 'border-slate-700', 'bg-slate-800/60', 'text-slate-300');
+                STATE.teamSize = Number(btn.dataset.size) || 3;
             });
         });
 
         document.getElementById('start-solo-btn').addEventListener('click', startSoloGame);
 
-        // Online Room Actions
+        // Online Room Controls
         document.getElementById('create-room-btn').addEventListener('click', createOnlineRoom);
-        document.getElementById('join-room-btn').addEventListener('click', joinOnlineRoom);
-        document.getElementById('lobby-team-blue').addEventListener('click', () => switchLobbyTeam('blue'));
-        document.getElementById('lobby-team-red').addEventListener('click', () => switchLobbyTeam('red'));
+        document.getElementById('join-room-btn').addEventListener('click', () => {
+            joinOnlineRoom(document.getElementById('join-room-input').value);
+        });
         document.getElementById('leave-room-btn').addEventListener('click', leaveOnlineRoom);
 
         document.getElementById('copy-room-code-btn').addEventListener('click', () => {
@@ -2853,9 +2715,9 @@
 
         document.getElementById('share-room-btn').addEventListener('click', () => {
             if (!STATE.roomCode) return;
-            const shareText = `בוא לשחק איתי בזירת הכלים הטקטיים! קוד החדר שלי הוא: ${STATE.roomCode}`;
+            const shareText = `בוא לשחק איתי בזירת הטנקים! קוד חדר: ${STATE.roomCode}`;
             if (navigator.share) {
-                navigator.share({ title: 'זירת הכלים הטקטיים', text: shareText }).catch(() => {});
+                navigator.share({ title: 'זירת הכלים הטקטיים', text: shareText, url: window.location.href }).catch(() => {});
             } else {
                 const temp = document.createElement('input');
                 temp.value = shareText;
@@ -2863,184 +2725,136 @@
                 temp.select();
                 document.execCommand('copy');
                 document.body.removeChild(temp);
-                showToast('הזמנה עם קוד החדר הועתקה לשיתוף!', '📲');
+                showToast('הזמנה וקוד חדר הועתקו לשיתוף!', '📲');
             }
         });
 
-        document.getElementById('host-start-online-btn').addEventListener('click', async () => {
-            if (!STATE.roomCode || !STATE.isHost || !db) return;
-            const fillBots = document.getElementById('lobby-fill-bots').checked;
-            try {
-                await updateDoc(getRoomDocRef(STATE.roomCode), {
-                    status: 'playing',
-                    fillBots,
-                    matchId: Date.now()
-                });
-            } catch (e) {
-                showToast('שגיאה בהתחלת המשחק המקוון', '❌');
+        async function switchLobbyTeam(newTeam) {
+            if (!STATE.roomCode || !STATE.roomData) return;
+            const uid = getActiveUid();
+            if (STATE.roomData.players && STATE.roomData.players[uid]) {
+                STATE.roomData.players[uid].team = newTeam;
+                if (cloudReady && db && currentUser) {
+                    try {
+                        await updateDoc(getRoomDocRef(STATE.roomCode), {
+                            [`players.${uid}.team`]: newTeam
+                        });
+                    } catch (e) {}
+                } else {
+                    saveLocalRoom(STATE.roomCode, STATE.roomData);
+                    renderLobbyPlayers(STATE.roomData);
+                }
             }
+        }
+
+        document.getElementById('lobby-team-blue').addEventListener('click', () => switchLobbyTeam('blue'));
+        document.getElementById('lobby-team-red').addEventListener('click', () => switchLobbyTeam('red'));
+
+        document.getElementById('host-start-online-btn').addEventListener('click', async () => {
+            if (!STATE.roomCode || !STATE.roomData) return;
+            const fillBots = document.getElementById('lobby-fill-bots').checked;
+            STATE.roomData.fillBots = fillBots;
+            STATE.roomData.status = 'playing';
+
+            if (cloudReady && db && currentUser) {
+                try {
+                    await updateDoc(getRoomDocRef(STATE.roomCode), {
+                        fillBots,
+                        status: 'playing'
+                    });
+                } catch (e) {}
+            } else {
+                saveLocalRoom(STATE.roomCode, STATE.roomData);
+            }
+            startMatchFromRoom(STATE.roomData);
         });
 
         // Settings Modal
         const settingsModal = document.getElementById('settings-modal');
-        function openSettingsModal() {
-            document.querySelectorAll('.ctrl-opt-btn').forEach(b => {
-                const active = b.dataset.control === SETTINGS.controlMode;
-                b.className = active
-                    ? 'ctrl-opt-btn w-full p-3 rounded-2xl border-2 border-blue-500 bg-blue-600/20 text-right transition'
-                    : 'ctrl-opt-btn w-full p-3 rounded-2xl border border-slate-700 bg-slate-800/60 text-right transition';
-            });
-            document.getElementById('turn-speed-slider').value = SETTINGS.turnSpeedMultiplier;
-            document.getElementById('turn-speed-val').textContent = `${Math.round(SETTINGS.turnSpeedMultiplier * 100)}%`;
-            document.getElementById('settings-invert-reverse').checked = SETTINGS.invertReverseSteering;
-            document.getElementById('settings-auto-aim').checked = SETTINGS.autoAim;
+        document.getElementById('open-settings-main').addEventListener('click', () => {
+            applyControlLayout();
             settingsModal.classList.remove('hidden');
-        }
-
-        document.getElementById('open-settings-main').addEventListener('click', openSettingsModal);
-        document.getElementById('hud-settings-btn').addEventListener('click', openSettingsModal);
+        });
+        document.getElementById('hud-settings-btn').addEventListener('click', () => {
+            document.getElementById('hud-dropdown-column').classList.add('hidden');
+            applyControlLayout();
+            settingsModal.classList.remove('hidden');
+        });
         document.getElementById('close-settings-btn').addEventListener('click', () => settingsModal.classList.add('hidden'));
         document.getElementById('save-settings-btn').addEventListener('click', () => {
-            SETTINGS.invertReverseSteering = document.getElementById('settings-invert-reverse').checked;
-            SETTINGS.autoAim = document.getElementById('settings-auto-aim').checked;
-            applyControlSchemeUI();
+            applyControlLayout();
             settingsModal.classList.add('hidden');
-            showToast('הגדרות הסבסוב 360° נשמרו!', '⚙️');
         });
 
         document.querySelectorAll('.ctrl-opt-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                SETTINGS.controlMode = btn.dataset.control;
-                document.querySelectorAll('.ctrl-opt-btn').forEach(b => {
-                    const active = b === btn;
-                    b.className = active
-                        ? 'ctrl-opt-btn w-full p-3 rounded-2xl border-2 border-blue-500 bg-blue-600/20 text-right transition'
-                        : 'ctrl-opt-btn w-full p-3 rounded-2xl border border-slate-700 bg-slate-800/60 text-right transition';
-                });
+                STATE.controlMode = btn.dataset.control;
+                applyControlLayout();
             });
-        });
-
-        document.getElementById('turn-speed-slider').addEventListener('input', (e) => {
-            SETTINGS.turnSpeedMultiplier = parseFloat(e.target.value);
-            document.getElementById('turn-speed-val').textContent = `${Math.round(SETTINGS.turnSpeedMultiplier * 100)}%`;
         });
 
         document.getElementById('quick-switch-control').addEventListener('click', () => {
             const order = ['unified360', 'dual', 'yaw_buttons'];
-            const nextIdx = (order.indexOf(SETTINGS.controlMode) + 1) % order.length;
-            SETTINGS.controlMode = order[nextIdx];
-            applyControlSchemeUI();
+            const next = order[(order.indexOf(STATE.controlMode) + 1) % order.length];
+            STATE.controlMode = next;
+            applyControlLayout();
         });
 
-        // Sound Mute Toggles
-        function handleMuteToggle() {
-            sfx.init();
-            const muted = sfx.toggleMute();
-            arenaMusic.syncMuteState();
-            const soundStateEl = document.getElementById('hud-sound-state');
-            if (soundStateEl) {
-                soundStateEl.textContent = muted ? 'מושתק 🔇' : 'פעיל 🔊';
-                soundStateEl.className = muted ? 'text-[10px] text-rose-400' : 'text-[10px] text-emerald-400';
-            }
-            document.getElementById('main-sound-btn').textContent = muted ? '🔇 מושתק' : '🔊 קול';
-            showToast(muted ? 'הצלילים הושתקו' : 'הצלילים הופעלו', muted ? '🔇' : '🔊');
-        }
-        document.getElementById('hud-sound-btn').addEventListener('click', handleMuteToggle);
-        document.getElementById('main-sound-btn').addEventListener('click', handleMuteToggle);
+        document.getElementById('turn-speed-slider').addEventListener('input', (e) => {
+            STATE.turnSpeedMult = Number(e.target.value);
+            document.getElementById('turn-speed-val').textContent = `${Math.round(STATE.turnSpeedMult * 100)}%`;
+        });
 
-        // Shared Arena DJ / Music Modal Controls
+        document.getElementById('settings-invert-reverse').addEventListener('change', (e) => {
+            STATE.invertReverseSteer = e.target.checked;
+        });
+
+        document.getElementById('settings-auto-aim').addEventListener('change', (e) => {
+            STATE.autoAimAssist = e.target.checked;
+        });
+
+        // Music Modal
         const musicModal = document.getElementById('music-modal');
-        function openMusicModal() {
-            arenaMusic.updateMusicUI();
-            musicModal.classList.remove('hidden');
-        }
-        document.getElementById('open-music-main').addEventListener('click', openMusicModal);
-        document.getElementById('hud-music-btn').addEventListener('click', openMusicModal);
-        document.getElementById('lobby-open-music-btn').addEventListener('click', openMusicModal);
+        ['open-music-main', 'lobby-open-music-btn', 'hud-music-btn'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.addEventListener('click', () => {
+                    document.getElementById('hud-dropdown-column').classList.add('hidden');
+                    musicModal.classList.remove('hidden');
+                });
+            }
+        });
         document.getElementById('close-music-btn').addEventListener('click', () => musicModal.classList.add('hidden'));
 
         document.getElementById('music-stop-btn').addEventListener('click', () => {
-            broadcastTrackToAll({ trackId: null, title: 'ללא מוזיקה (שקט)', url: '' });
+            broadcastMusicSelection({ mode: 'none', trackId: '', title: '', url: '' });
         });
 
         document.querySelectorAll('.preset-track-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                const trackId = btn.dataset.track;
-                const titles = {
-                    cyber_assault: '⚡ מתקפת סייבר',
-                    tank_march: '🚜 צעדת השריון',
-                    night_ops: '🌙 מבצע לילי'
-                };
-                broadcastTrackToAll({ trackId, title: titles[trackId] || trackId, url: '' });
+                broadcastMusicSelection({
+                    mode: 'preset',
+                    trackId: btn.dataset.track,
+                    title: '',
+                    url: ''
+                });
             });
         });
 
-        // Israeli Song Search & Broadcast (via iTunes Search API + Full YouTube Search Broadcast)
-        async function searchAndShowIsraeliSongs(rawQuery) {
-            const query = rawQuery.trim();
-            if (!query) {
-                showToast('הקלד שם של זמר או שיר ישראלי', '🎤');
+        document.getElementById('play-custom-url-btn').addEventListener('click', () => {
+            const url = document.getElementById('custom-song-url').value.trim();
+            const title = document.getElementById('custom-song-title').value.trim() || 'שיר מותאם אישית';
+            if (!url) {
+                showToast('הדבק קישור לקובץ שמע תחילה', '⚠️');
                 return;
             }
-            const resultsBox = document.getElementById('song-search-results');
-            resultsBox.classList.remove('hidden');
-            resultsBox.innerHTML = '<div class="text-center text-xs text-purple-300 py-2">מחפש שירים של "' + query + '"... 🔍</div>';
-
-            let html = `
-                <button type="button" class="broadcast-yt-btn w-full p-2 rounded-xl bg-gradient-to-r from-purple-900/70 to-blue-900/70 hover:from-purple-800 hover:to-blue-800 border border-purple-400/50 text-right flex items-center justify-between transition" data-query="${query.replace(/"/g, '&quot;')}">
-                    <div>
-                        <div class="text-xs font-extrabold text-white">🎬 שדר את השיר המלא: ${query}</div>
-                        <div class="text-[10px] text-purple-200">מתנגן לכולם בחדר דרך נגן השירים המשותף</div>
-                    </div>
-                    <span class="text-[11px] font-extrabold bg-purple-500 text-white px-2.5 py-1 rounded-full">שדר לכולם ▶</span>
-                </button>
-            `;
-
-            try {
-                const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(query)}&country=IL&media=music&limit=5`);
-                const json = await res.json();
-                if (json.results && json.results.length > 0) {
-                    json.results.forEach(item => {
-                        if (!item.previewUrl) return;
-                        const label = `${item.artistName} - ${item.trackName}`;
-                        html += `
-                            <button type="button" class="broadcast-preview-btn w-full p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-right flex items-center justify-between transition"
-                                data-title="${label.replace(/"/g, '&quot;')}" data-url="${item.previewUrl}">
-                                <div class="overflow-hidden pl-2">
-                                    <div class="text-xs font-bold text-white truncate">🎵 ${label}</div>
-                                    <div class="text-[10px] text-emerald-400">אודיו ישיר מהיר (30 שנ' בלופ לכולם)</div>
-                                </div>
-                                <span class="text-[10px] font-bold bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 px-2 py-1 rounded-full flex-shrink-0">נגן 🔊</span>
-                            </button>
-                        `;
-                    });
-                }
-            } catch (err) {
-                // Keep YouTube full-song broadcast option even if iTunes API is blocked
-            }
-
-            resultsBox.innerHTML = html;
-
-            resultsBox.querySelectorAll('.broadcast-yt-btn').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const q = btn.dataset.query;
-                    broadcastTrackToAll({ trackId: 'yt_search', title: `🎤 ${q}`, url: q });
-                });
-            });
-
-            resultsBox.querySelectorAll('.broadcast-preview-btn').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    broadcastTrackToAll({ trackId: 'custom_url', title: `🎤 ${btn.dataset.title}`, url: btn.dataset.url });
-                });
-            });
-        }
+            broadcastMusicSelection({ mode: 'url', trackId: '', title, url });
+        });
 
         document.getElementById('search-israeli-song-btn').addEventListener('click', () => {
             searchAndShowIsraeliSongs(document.getElementById('israeli-song-search').value);
         });
-        document.getElementById('israeli-song-search').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') searchAndShowIsraeliSongs(e.target.value);
-        });
+
         document.querySelectorAll('.quick-israeli-pick').forEach(btn => {
             btn.addEventListener('click', () => {
                 const q = btn.dataset.query;
@@ -3049,39 +2863,67 @@
             });
         });
 
-        document.getElementById('play-custom-url-btn').addEventListener('click', () => {
-            const url = document.getElementById('custom-song-url').value.trim();
-            const title = document.getElementById('custom-song-title').value.trim() || '🎶 שיר מותאם אישית';
-            if (!url || !url.startsWith('http')) {
-                showToast('הדבק קישור שמע תקין (http/https)', '⚠️');
-                return;
-            }
-            broadcastTrackToAll({ trackId: 'custom_url', title, url });
-        });
-
         document.getElementById('music-vol-slider').addEventListener('input', (e) => {
-            const vol = parseFloat(e.target.value);
-            arenaMusic.setVolume(vol);
-            document.getElementById('music-vol-val').textContent = `${Math.round(vol * 100)}%`;
+            const v = Number(e.target.value);
+            musicEngine.setVolume(v);
+            document.getElementById('music-vol-val').textContent = `${Math.round(v * 100)}%`;
         });
 
-        // Navigation Buttons
+        // Sound Mute Toggle
+        function updateSoundButtonsUI() {
+            const mainBtn = document.getElementById('main-sound-btn');
+            const hudState = document.getElementById('hud-sound-state');
+            if (mainBtn) mainBtn.textContent = sfx.muted ? '🔇 מושתק' : '🔊 קול';
+            if (hudState) {
+                hudState.textContent = sfx.muted ? 'מושתק' : 'פעיל';
+                hudState.className = sfx.muted ? 'text-[10px] text-rose-400' : 'text-[10px] text-emerald-400';
+            }
+        }
+
+        document.getElementById('main-sound-btn').addEventListener('click', () => {
+            sfx.init();
+            sfx.toggleMute();
+            updateSoundButtonsUI();
+        });
+        document.getElementById('hud-sound-btn').addEventListener('click', () => {
+            sfx.init();
+            sfx.toggleMute();
+            updateSoundButtonsUI();
+        });
+
+        // Return to Menu & Rematch
+        function returnToMainMenu() {
+            STATE.screen = 'start';
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('hud-dropdown-column').classList.add('hidden');
+            document.getElementById('controls-layer').classList.add('hidden');
+            document.getElementById('end-screen').classList.add('hidden');
+            document.getElementById('start-screen').classList.remove('hidden');
+        }
+
         document.getElementById('menu-btn').addEventListener('click', returnToMainMenu);
         document.getElementById('back-menu-btn').addEventListener('click', returnToMainMenu);
-        document.getElementById('restart-btn').addEventListener('click', async () => {
-            if (STATE.mode === 'online' && STATE.roomCode && db) {
-                if (STATE.isHost) {
-                    await updateDoc(getRoomDocRef(STATE.roomCode), {
-                        status: 'playing',
-                        matchId: Date.now()
-                    });
-                } else {
-                    showToast('ממתין למארח החדר שיתחיל קרב חוזר...', '⏳');
-                }
+        document.getElementById('restart-btn').addEventListener('click', () => {
+            if (STATE.mode === 'online' && STATE.roomData) {
+                startMatchFromRoom(STATE.roomData);
             } else {
                 startSoloGame();
             }
         });
+
+        // Check URL room invite code (?room=XXXX)
+        const urlParams = new URLSearchParams(window.location.search);
+        const inviteCode = urlParams.get('room');
+        if (inviteCode) {
+            document.getElementById('tab-online').click();
+            document.getElementById('join-room-input').value = inviteCode.toUpperCase();
+        }
+
+        // Start Render Loop on Window Load
+        window.onload = function () {
+            resizeCanvas();
+            requestAnimationFrame(gameLoop);
+        };
     </script>
 </body>
 </html>
