@@ -314,7 +314,7 @@
 
             <!-- ONLINE MULTIPLAYER PANEL -->
             <div id="panel-online" class="hidden space-y-3 text-right">
-                <p id="online-status-msg" class="text-[11px] text-center text-emerald-400 font-semibold">מתחבר לשרת...</p>
+                <p id="online-status-msg" class="text-[11px] text-center text-emerald-400 font-semibold">מוכן ליצירת חדר או הצטרפות לחברים ⚡</p>
 
                 <div id="online-entry-view" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button id="create-room-btn" class="py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs sm:text-sm shadow-lg transition">
@@ -615,9 +615,25 @@
             return (currentUser && currentUser.uid) ? currentUser.uid : localSessionUid;
         }
 
-        async function initFirebase() {
+        function setOnlineReadyStatus(isCloud) {
             const statusEl = document.getElementById('online-status-msg');
-            const withTimeout = (promise, ms = 2500) => Promise.race([
+            if (!statusEl) return;
+            statusEl.textContent = isCloud
+                ? 'מחובר לענן mormusai ✅ — צור חדר או הזן קוד'
+                : 'מצב חדר מיידי פעיל ⚡ — לחץ "צור חדר חדש"';
+        }
+
+        async function initFirebase() {
+            setOnlineReadyStatus(false);
+
+            const safetyTimer = setTimeout(() => {
+                if (!currentUser) {
+                    cloudReady = false;
+                    setOnlineReadyStatus(false);
+                }
+            }, 1500);
+
+            const withTimeout = (promise, ms = 1500) => Promise.race([
                 promise,
                 new Promise((_, reject) => setTimeout(() => reject(new Error('cloud_timeout')), ms))
             ]);
@@ -631,36 +647,37 @@
                 db = getFirestore(app);
                 auth = getAuth(app);
 
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await withTimeout(signInWithCustomToken(auth, __initial_auth_token), 2500);
-                } else {
-                    await withTimeout(signInAnonymously(auth), 2500);
-                }
-
                 onAuthStateChanged(auth, (user) => {
+                    clearTimeout(safetyTimer);
                     currentUser = user;
+                    cloudReady = !!user;
+                    setOnlineReadyStatus(cloudReady);
                     if (user) {
-                        cloudReady = true;
-                        if (statusEl) statusEl.textContent = 'מחובר לענן mormusai ✅ (מוכן למשחק עם חברים)';
                         initLiveUpdateWatcher();
                     }
                 });
 
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await withTimeout(signInWithCustomToken(auth, __initial_auth_token), 1500);
+                } else {
+                    await withTimeout(signInAnonymously(auth), 1500);
+                }
+
+                clearTimeout(safetyTimer);
                 if (auth.currentUser) {
                     currentUser = auth.currentUser;
                     cloudReady = true;
-                    if (statusEl) statusEl.textContent = 'מחובר לענן mormusai ✅ (מוכן למשחק עם חברים)';
+                    setOnlineReadyStatus(true);
                     initLiveUpdateWatcher();
                 } else {
                     cloudReady = false;
-                    if (statusEl) statusEl.textContent = 'מצב חדר מהיר פעיל ⚡ (מוכן ליצירת חדר)';
+                    setOnlineReadyStatus(false);
                 }
             } catch (err) {
+                clearTimeout(safetyTimer);
                 console.warn('Firebase Init Fallback:', err);
                 cloudReady = false;
-                if (statusEl) {
-                    statusEl.textContent = 'מצב חדר מהיר פעיל ⚡ — לחץ "צור חדר חדש" להתחלה מיידית';
-                }
+                setOnlineReadyStatus(false);
             }
         }
         initFirebase();
@@ -670,17 +687,22 @@
                 cloudReady = true;
                 return true;
             }
-            if (!auth) return false;
+            if (!auth || !db) return false;
             try {
                 const cred = await Promise.race([
                     signInAnonymously(auth),
-                    new Promise((_, reject) => setTimeout(() => reject(new Error('auth_timeout')), 2000))
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('auth_timeout')), 1200))
                 ]);
-                currentUser = cred.user;
-                cloudReady = !!currentUser;
-                return cloudReady;
+                if (cred && cred.user) {
+                    currentUser = cred.user;
+                    cloudReady = true;
+                    setOnlineReadyStatus(true);
+                    return true;
+                }
+                return false;
             } catch (err) {
                 cloudReady = false;
+                setOnlineReadyStatus(false);
                 return false;
             }
         }
@@ -831,10 +853,9 @@
 
             if (createBtn) {
                 createBtn.disabled = true;
-                createBtn.textContent = 'יוצר חדר... ⚡';
+                createBtn.textContent = 'פותח חדר... ⚡';
             }
 
-            const isAuthed = await ensureCloudAuth();
             const uid = getActiveUid();
             const code = generateRoomCode();
             const initialRoom = {
@@ -859,25 +880,27 @@
                 }
             };
 
-            let syncedCloud = false;
-            if (isAuthed && db && currentUser) {
-                try {
-                    await Promise.race([
-                        setDoc(getRoomDocRef(code), initialRoom),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error('write_timeout')), 2200))
-                    ]);
-                    syncedCloud = true;
-                } catch (err) {
-                    console.warn('Cloud room write fallback:', err);
-                    syncedCloud = false;
-                }
-            }
-
-            cloudReady = syncedCloud;
             STATE.roomCode = code;
             STATE.isHost = true;
             STATE.roomData = initialRoom;
             saveLocalRoom(code, initialRoom);
+
+            let syncedCloud = false;
+            try {
+                const isAuthed = await ensureCloudAuth();
+                if (isAuthed && db && currentUser) {
+                    await Promise.race([
+                        setDoc(getRoomDocRef(code), initialRoom),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('write_timeout')), 1500))
+                    ]);
+                    syncedCloud = true;
+                }
+            } catch (err) {
+                console.warn('Cloud room write fallback:', err);
+                syncedCloud = false;
+            }
+
+            cloudReady = syncedCloud;
             subscribeToRoom(code);
 
             if (createBtn) {
