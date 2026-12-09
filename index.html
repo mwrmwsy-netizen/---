@@ -28,6 +28,10 @@
             user-select: text;
             -webkit-user-select: text;
         }
+        button, input {
+            touch-action: manipulation !important;
+            cursor: pointer;
+        }
         #game-canvas {
             display: block;
             width: 100%;
@@ -2999,13 +3003,12 @@
 
         document.addEventListener('click', (e) => {
             const dropdown = document.getElementById('hud-dropdown-column');
-            const toggleBtn = document.getElementById('hud-menu-toggle');
-            if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target) && !toggleBtn.contains(e.target)) {
+            const toggle = document.getElementById('hud-menu-toggle');
+            if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target) && e.target !== toggle && !toggle.contains(e.target)) {
                 dropdown.classList.add('hidden');
             }
         });
 
-        // Mode Tabs (Solo vs Online)
         document.getElementById('tab-solo').addEventListener('click', () => {
             document.getElementById('tab-solo').className = 'py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs sm:text-sm shadow transition';
             document.getElementById('tab-online').className = 'py-2.5 rounded-xl text-slate-400 hover:text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5';
@@ -3020,10 +3023,14 @@
             document.getElementById('panel-solo').classList.add('hidden');
         });
 
-        document.getElementById('online-back-btn').addEventListener('click', () => {
+        document.getElementById('online-back-btn').addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
             if (STATE.roomCode) {
                 leaveOnlineRoom();
             }
+            document.getElementById('online-lobby-view').classList.add('hidden');
+            document.getElementById('online-entry-view').classList.remove('hidden');
             document.getElementById('tab-solo').click();
         });
 
@@ -3234,20 +3241,32 @@
             sfx.toggleMute();
             updateSoundButtonsUI();
         });
+
         document.getElementById('hud-sound-btn').addEventListener('click', () => {
             sfx.init();
             sfx.toggleMute();
             updateSoundButtonsUI();
+            document.getElementById('hud-dropdown-column').classList.add('hidden');
         });
 
-        function returnToMainMenu() {
+        function returnToMainMenu(e) {
+            if (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
             STATE.screen = 'start';
             STATE.matchEndedForRoom = false;
+            input.firePressed = false;
+            input.yawLeftPressed = false;
+            input.yawRightPressed = false;
             document.getElementById('hud').classList.add('hidden');
             document.getElementById('hud-dropdown-column').classList.add('hidden');
             document.getElementById('controls-layer').classList.add('hidden');
             document.getElementById('end-screen').classList.add('hidden');
+            document.getElementById('settings-modal').classList.add('hidden');
+            document.getElementById('music-modal').classList.add('hidden');
             document.getElementById('start-screen').classList.remove('hidden');
+            document.getElementById('tab-solo').click();
             if (STATE.roomCode) {
                 leaveOnlineRoom();
             }
