@@ -1771,25 +1771,32 @@
 
             if (!unit.hasInitialNetPos) return;
 
-            // Advance desired position gently along velocity without over-shooting
-            const packetAge = Math.min(0.18, (performance.now() - (unit.lastNetUpdate || performance.now())) / 1000);
-            const desiredX = (unit.serverX ?? unit.x) + (unit.vx || 0) * packetAge;
-            const desiredY = (unit.serverY ?? unit.y) + (unit.vy || 0) * packetAge;
-
             const prevX = unit.x;
             const prevY = unit.y;
+            const nowPerf = performance.now();
+            const timeSincePacket = (nowPerf - (unit.lastNetUpdate || nowPerf)) / 1000;
 
-            const errX = desiredX - unit.x;
-            const errY = desiredY - unit.y;
+            // 1. Continuous full-speed velocity movement (matches local player speed 1:1 between cloud packets)
+            const speedMag = Math.hypot(unit.vx || 0, unit.vy || 0);
+            if (speedMag > 1 && timeSincePacket < 0.65) {
+                moveWithCollisions(unit, unit.vx * dt, unit.vy * dt);
+            }
+
+            // 2. Smoothly correct any drift toward the true server position
+            const leadTime = Math.min(0.22, timeSincePacket);
+            const expectedX = (unit.serverX ?? unit.x) + (unit.vx || 0) * leadTime;
+            const expectedY = (unit.serverY ?? unit.y) + (unit.vy || 0) * leadTime;
+
+            const errX = expectedX - unit.x;
+            const errY = expectedY - unit.y;
             const dist = Math.hypot(errX, errY);
 
             if (dist > 340) {
-                unit.x = desiredX;
-                unit.y = desiredY;
-            } else if (dist > 0.2) {
-                // Smooth exponential glide directly to desired position (zero rubber-banding)
-                const alpha = 1 - Math.exp(-14 * dt);
-                moveWithCollisions(unit, errX * alpha, errY * alpha);
+                unit.x = expectedX;
+                unit.y = expectedY;
+            } else if (dist > 0.3) {
+                const corrAlpha = 1 - Math.exp(-10 * dt);
+                moveWithCollisions(unit, errX * corrAlpha, errY * corrAlpha);
             }
 
             const movedDist = Math.hypot(unit.x - prevX, unit.y - prevY);
@@ -1808,7 +1815,7 @@
                 }
             }
 
-            const rotFactor = 1 - Math.exp(-18 * dt);
+            const rotFactor = 1 - Math.exp(-20 * dt);
             const angleDiff = normalizeAngle((unit.targetAngle ?? unit.angle) - unit.angle);
             unit.angle = normalizeAngle(unit.angle + angleDiff * rotFactor);
 
@@ -3232,6 +3239,22 @@
             sfx.toggleMute();
             updateSoundButtonsUI();
         });
+
+        function returnToMainMenu() {
+            STATE.screen = 'start';
+            STATE.matchEndedForRoom = false;
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('hud-dropdown-column').classList.add('hidden');
+            document.getElementById('controls-layer').classList.add('hidden');
+            document.getElementById('end-screen').classList.add('hidden');
+            document.getElementById('start-screen').classList.remove('hidden');
+            if (STATE.roomCode) {
+                leaveOnlineRoom();
+            }
+        }
+
+        document.getElementById('menu-btn').addEventListener('click', returnToMainMenu);
+        document.getElementById('back-menu-btn').addEventListener('click', returnToMainMenu);
 
         document.getElementById('restart-btn').addEventListener('click', async () => {
             if (STATE.mode === 'online' && STATE.roomData && STATE.roomCode) {
