@@ -365,6 +365,11 @@
                     </div>
                     <p id="guest-lobby-wait" class="hidden text-center text-xs text-amber-300 font-bold">ממתין למארח החדר שיתחיל את הקרב...</p>
                 </div>
+
+                <!-- Back Button from Online Panel to Main Menu -->
+                <button id="online-back-btn" class="w-full py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-extrabold text-xs sm:text-sm transition flex items-center justify-center gap-1.5">
+                    <span>↩️</span> חזור לתפריט הראשי
+                </button>
             </div>
 
             <!-- Current Yaw Control Mode Quick Summary -->
@@ -382,7 +387,7 @@
                 <h2 class="text-lg font-black text-white flex items-center gap-2">
                     <span>⚙️</span> שליטה בסבסוב 360° ונסיעה
                 </h2>
-                <button id="close-settings-btn" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 hover:text-white font-bold">✕</button>
+                <button id="close-settings-btn" class="px-3 py-1 rounded-full bg-slate-800 text-slate-200 hover:bg-slate-700 text-xs font-bold">↩️ חזור</button>
             </div>
 
             <div class="space-y-3 mb-4">
@@ -444,7 +449,7 @@
                 <h2 class="text-lg font-black text-white flex items-center gap-2">
                     <span>🎵</span> עמדת DJ — שיר שמתנגן לכולם
                 </h2>
-                <button id="close-music-btn" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 hover:text-white font-bold">✕</button>
+                <button id="close-music-btn" class="px-3 py-1 rounded-full bg-slate-800 text-slate-200 hover:bg-slate-700 text-xs font-bold">↩️ חזור</button>
             </div>
 
             <!-- Now Playing Status Banner -->
@@ -606,34 +611,22 @@
         let auth = null;
         let currentUser = null;
         let cloudReady = false;
-        const localSessionUid = 'local_' + Math.random().toString(36).slice(2, 10);
-
-        const localRoomChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('tactical_arena_rooms_v1') : null;
-        const localRoomsStore = new Map();
-
-        function getActiveUid() {
-            return (currentUser && currentUser.uid) ? currentUser.uid : localSessionUid;
-        }
-
-        function setOnlineReadyStatus(isCloud) {
+        function setOnlineReadyStatus(isCloud, customText = '') {
             const statusEl = document.getElementById('online-status-msg');
             if (!statusEl) return;
+            if (customText) {
+                statusEl.textContent = customText;
+                return;
+            }
             statusEl.textContent = isCloud
                 ? 'מחובר לענן mormusai ✅ — צור חדר או הזן קוד'
                 : 'מצב חדר מיידי פעיל ⚡ — לחץ "צור חדר חדש"';
         }
 
         async function initFirebase() {
-            setOnlineReadyStatus(false);
+            setOnlineReadyStatus(false, 'מתחבר לענן mormusai... ⏳');
 
-            const safetyTimer = setTimeout(() => {
-                if (!currentUser) {
-                    cloudReady = false;
-                    setOnlineReadyStatus(false);
-                }
-            }, 1500);
-
-            const withTimeout = (promise, ms = 1500) => Promise.race([
+            const withTimeout = (promise, ms = 6000) => Promise.race([
                 promise,
                 new Promise((_, reject) => setTimeout(() => reject(new Error('cloud_timeout')), ms))
             ]);
@@ -648,7 +641,6 @@
                 auth = getAuth(app);
 
                 onAuthStateChanged(auth, (user) => {
-                    clearTimeout(safetyTimer);
                     currentUser = user;
                     cloudReady = !!user;
                     setOnlineReadyStatus(cloudReady);
@@ -658,12 +650,11 @@
                 });
 
                 if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await withTimeout(signInWithCustomToken(auth, __initial_auth_token), 1500);
+                    await withTimeout(signInWithCustomToken(auth, __initial_auth_token), 6000);
                 } else {
-                    await withTimeout(signInAnonymously(auth), 1500);
+                    await withTimeout(signInAnonymously(auth), 6000);
                 }
 
-                clearTimeout(safetyTimer);
                 if (auth.currentUser) {
                     currentUser = auth.currentUser;
                     cloudReady = true;
@@ -674,16 +665,21 @@
                     setOnlineReadyStatus(false);
                 }
             } catch (err) {
-                clearTimeout(safetyTimer);
                 console.warn('Firebase Init Fallback:', err);
                 cloudReady = false;
-                setOnlineReadyStatus(false);
+                const code = err?.code || '';
+                if (code === 'auth/operation-not-allowed') {
+                    setOnlineReadyStatus(false, '❌ הפעל Anonymous ב-Firebase Authentication כדי לשחק עם חברים');
+                } else {
+                    setOnlineReadyStatus(false, '⚠️ החיבור לענן מתעכב — לחץ "צור חדר" או "הצטרף" לניסיון חוזר');
+                }
             }
         }
         initFirebase();
 
         async function ensureCloudAuth() {
-            if (currentUser && db) {
+            if (auth && auth.currentUser && db) {
+                currentUser = auth.currentUser;
                 cloudReady = true;
                 return true;
             }
@@ -691,7 +687,7 @@
             try {
                 const cred = await Promise.race([
                     signInAnonymously(auth),
-                    new Promise((_, reject) => setTimeout(() => reject(new Error('auth_timeout')), 1200))
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('auth_timeout')), 6000))
                 ]);
                 if (cred && cred.user) {
                     currentUser = cred.user;
@@ -701,8 +697,8 @@
                 }
                 return false;
             } catch (err) {
+                console.warn('ensureCloudAuth error:', err);
                 cloudReady = false;
-                setOnlineReadyStatus(false);
                 return false;
             }
         }
@@ -793,6 +789,16 @@
         const sfx = new SoundFX();
 
         // --- ONLINE ROOMS & REAL-TIME SYNC ---
+        const localRoomsStore = new Map();
+        const localRoomChannel = (typeof BroadcastChannel !== 'undefined')
+            ? new BroadcastChannel('mormusai_tactical_rooms')
+            : null;
+        const fallbackLocalUid = 'local_' + Math.random().toString(36).slice(2, 10);
+
+        function getActiveUid() {
+            return (currentUser && currentUser.uid) ? currentUser.uid : fallbackLocalUid;
+        }
+
         function getRoomDocRef(code) {
             return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
         }
@@ -891,13 +897,16 @@
                 if (isAuthed && db && currentUser) {
                     await Promise.race([
                         setDoc(getRoomDocRef(code), initialRoom),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error('write_timeout')), 1500))
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('write_timeout')), 6000))
                     ]);
                     syncedCloud = true;
                 }
             } catch (err) {
-                console.warn('Cloud room write fallback:', err);
+                console.warn('Cloud room write error:', err);
                 syncedCloud = false;
+                if ((err?.code || '').includes('permission-denied')) {
+                    showToast('חסימת הרשאות ב-Firestore Rules! בדוק ב-Firebase', '❌');
+                }
             }
 
             cloudReady = syncedCloud;
@@ -911,46 +920,77 @@
             if (statusEl) {
                 statusEl.textContent = syncedCloud
                     ? `חדר ${code} פעיל בענן ✅ — שתף קוד לחברים!`
-                    : `חדר ${code} מוכן לפעולה ⚡ (מצב מהיר)`;
+                    : `חדר ${code} נפתח מקומית ⚠️ (הענן לא הגיב - חברים מרחוק לא יראו אותו)`;
             }
 
             document.getElementById('online-entry-view').classList.add('hidden');
             document.getElementById('online-lobby-view').classList.remove('hidden');
             document.getElementById('lobby-room-code').textContent = code;
             renderLobbyPlayers(STATE.roomData);
-            showToast(`חדר ${code} נפתח בהצלחה!`, '🎮');
+            showToast(syncedCloud ? `חדר ${code} נפתח בענן!` : `חדר ${code} נפתח מקומית`, '🎮');
         }
 
         async function joinOnlineRoom(rawCode) {
             const statusEl = document.getElementById('online-status-msg');
+            const joinBtn = document.getElementById('join-room-btn');
             const code = (rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
             if (code.length < 4) {
                 showToast('הזן קוד חדר בן 4 תווים', '⚠️');
                 return;
             }
-            const playerName = (document.getElementById('player-name-input').value || 'לוחם').trim();
-            const isAuthed = await ensureCloudAuth();
-            if (!isAuthed || !db || !currentUser) {
-                showToast('אין חיבור לענן — בדוק אינטרנט והגדרות Firebase', '❌');
-                return;
+
+            if (joinBtn) {
+                joinBtn.disabled = true;
+                joinBtn.textContent = 'מתחבר...';
             }
+            if (statusEl) statusEl.textContent = `מחפש חדר ${code} בענן... ⏳`;
+
+            const playerName = (document.getElementById('player-name-input').value || 'לוחם').trim();
             const uid = getActiveUid();
 
             try {
-                const snap = await getDoc(getRoomDocRef(code));
-                if (!snap.exists()) {
-                    showToast(`חדר ${code} לא נמצא — ודא שהמארח יצר חדר`, '❌');
+                // Check local same-browser tab fallback first
+                const localFound = loadLocalRoom(code);
+                const isAuthed = await ensureCloudAuth();
+
+                let roomData = null;
+                let fromCloud = false;
+
+                if (isAuthed && db && currentUser) {
+                    const snap = await Promise.race([
+                        getDoc(getRoomDocRef(code)),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('read_timeout')), 6000))
+                    ]);
+                    if (snap.exists()) {
+                        roomData = snap.data();
+                        fromCloud = true;
+                    }
+                }
+
+                if (!roomData && localFound) {
+                    roomData = localFound;
+                    fromCloud = false;
+                }
+
+                if (!roomData) {
+                    if (!isAuthed) {
+                        if (statusEl) statusEl.textContent = '❌ לא הצלחנו להתחבר לענן Firebase — ודא ש-Anonymous פעיל';
+                        showToast('אין חיבור לענן Firebase (בדוק Anonymous Auth)', '❌');
+                    } else {
+                        if (statusEl) statusEl.textContent = `❌ חדר ${code} לא נמצא — ודא שהקוד נכון ושהמארח מחובר לענן`;
+                        showToast(`חדר ${code} לא נמצא!`, '❌');
+                    }
                     return;
                 }
-                const roomData = snap.data();
 
                 const existingPlayers = Object.values(roomData.players || {});
                 const blueCount = existingPlayers.filter(p => p.team === 'blue').length;
                 const redCount = existingPlayers.filter(p => p.team === 'red').length;
                 const assignedTeam = blueCount <= redCount ? 'blue' : 'red';
+                const realUid = getActiveUid();
 
                 const playerObj = {
-                    uid,
+                    uid: realUid,
                     name: playerName,
                     team: assignedTeam,
                     ready: true,
@@ -961,14 +1001,20 @@
                     lives: 3
                 };
 
-                await updateDoc(getRoomDocRef(code), {
-                    [`players.${uid}`]: playerObj
-                });
-
                 roomData.players = roomData.players || {};
-                roomData.players[uid] = playerObj;
+                roomData.players[realUid] = playerObj;
+
+                if (fromCloud) {
+                    await updateDoc(getRoomDocRef(code), {
+                        [`players.${realUid}`]: playerObj
+                    });
+                    cloudReady = true;
+                } else {
+                    saveLocalRoom(code, roomData);
+                }
+
                 STATE.roomCode = code;
-                STATE.isHost = roomData.hostId === uid;
+                STATE.isHost = roomData.hostId === realUid;
                 STATE.roomData = roomData;
                 subscribeToRoom(code);
 
@@ -989,7 +1035,13 @@
                     if (statusEl) statusEl.textContent = '❌ חסימת הרשאות ב-Firestore! בדוק Rules ב-Firebase';
                     showToast('חסימת הרשאות ב-Firestore Rules', '❌');
                 } else {
+                    if (statusEl) statusEl.textContent = '❌ שגיאה בהצטרפות לחדר — נסה שוב';
                     showToast('שגיאה בהצטרפות לחדר', '❌');
+                }
+            } finally {
+                if (joinBtn) {
+                    joinBtn.disabled = false;
+                    joinBtn.textContent = 'הצטרף ➔';
                 }
             }
         }
@@ -2710,6 +2762,13 @@
             document.getElementById('tab-solo').className = 'py-2.5 rounded-xl text-slate-400 hover:text-white font-bold text-xs sm:text-sm transition';
             document.getElementById('panel-online').classList.remove('hidden');
             document.getElementById('panel-solo').classList.add('hidden');
+        });
+
+        document.getElementById('online-back-btn').addEventListener('click', () => {
+            if (STATE.roomCode) {
+                leaveOnlineRoom();
+            }
+            document.getElementById('tab-solo').click();
         });
 
         // Solo Team Size Selection
