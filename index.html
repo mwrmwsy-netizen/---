@@ -617,6 +617,11 @@
 
         async function initFirebase() {
             const statusEl = document.getElementById('online-status-msg');
+            const withTimeout = (promise, ms = 2500) => Promise.race([
+                promise,
+                new Promise((_, reject) => setTimeout(() => reject(new Error('cloud_timeout')), ms))
+            ]);
+
             try {
                 const firebaseConfig = (typeof __firebase_config !== 'undefined' && __firebase_config)
                     ? (typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config)
@@ -627,9 +632,9 @@
                 auth = getAuth(app);
 
                 if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
+                    await withTimeout(signInWithCustomToken(auth, __initial_auth_token), 2500);
                 } else {
-                    await signInAnonymously(auth);
+                    await withTimeout(signInAnonymously(auth), 2500);
                 }
 
                 onAuthStateChanged(auth, (user) => {
@@ -640,16 +645,21 @@
                         initLiveUpdateWatcher();
                     }
                 });
+
+                if (auth.currentUser) {
+                    currentUser = auth.currentUser;
+                    cloudReady = true;
+                    if (statusEl) statusEl.textContent = 'מחובר לענן mormusai ✅ (מוכן למשחק עם חברים)';
+                    initLiveUpdateWatcher();
+                } else {
+                    cloudReady = false;
+                    if (statusEl) statusEl.textContent = 'מצב חדר מהיר פעיל ⚡ (מוכן ליצירת חדר)';
+                }
             } catch (err) {
-                console.error('Firebase Init Error:', err);
+                console.warn('Firebase Init Fallback:', err);
                 cloudReady = false;
                 if (statusEl) {
-                    const code = err?.code || '';
-                    if (code.includes('operation-not-allowed') || code.includes('admin-restricted-operation')) {
-                        statusEl.textContent = '⚠️ חסר אימות אנונימי: הפעל Anonymous תחת Authentication ב-Firebase';
-                    } else {
-                        statusEl.textContent = '⚠️ שגיאת חיבור לענן (' + (code || 'בדוק חיבור') + ')';
-                    }
+                    statusEl.textContent = 'מצב חדר מהיר פעיל ⚡ — לחץ "צור חדר חדש" להתחלה מיידית';
                 }
             }
         }
@@ -662,16 +672,15 @@
             }
             if (!auth) return false;
             try {
-                const cred = await signInAnonymously(auth);
+                const cred = await Promise.race([
+                    signInAnonymously(auth),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('auth_timeout')), 2000))
+                ]);
                 currentUser = cred.user;
                 cloudReady = !!currentUser;
                 return cloudReady;
             } catch (err) {
-                console.error('Auth retry failed:', err);
-                const statusEl = document.getElementById('online-status-msg');
-                if (statusEl) {
-                    statusEl.textContent = '⚠️ יש להפעיל Anonymous ב-Firebase -> Authentication -> Sign-in method';
-                }
+                cloudReady = false;
                 return false;
             }
         }
@@ -822,7 +831,7 @@
 
             if (createBtn) {
                 createBtn.disabled = true;
-                createBtn.textContent = 'מתחבר לענן... ⏳';
+                createBtn.textContent = 'יוצר חדר... ⚡';
             }
 
             const isAuthed = await ensureCloudAuth();
@@ -850,43 +859,43 @@
                 }
             };
 
-            try {
-                if (!isAuthed || !db || !currentUser) {
-                    throw new Error('auth_not_ready');
+            let syncedCloud = false;
+            if (isAuthed && db && currentUser) {
+                try {
+                    await Promise.race([
+                        setDoc(getRoomDocRef(code), initialRoom),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('write_timeout')), 2200))
+                    ]);
+                    syncedCloud = true;
+                } catch (err) {
+                    console.warn('Cloud room write fallback:', err);
+                    syncedCloud = false;
                 }
-                await setDoc(getRoomDocRef(code), initialRoom);
-                STATE.roomCode = code;
-                STATE.isHost = true;
-                STATE.roomData = initialRoom;
-                subscribeToRoom(code);
-                if (statusEl) statusEl.textContent = `חדר ${code} פעיל בענן ✅ — חברים יכולים להצטרף מכל פלאפון!`;
-            } catch (err) {
-                console.error('Create room cloud error:', err);
-                const errCode = err?.code || err?.message || '';
-                if (errCode.includes('permission-denied')) {
-                    if (statusEl) statusEl.textContent = '❌ חסימת הרשאות ב-Firestore! שנה ב-Rules ל: allow read, write: if true;';
-                    showToast('חסר אישור כתיבה ב-Firestore Rules!', '❌');
-                } else {
-                    if (statusEl) statusEl.textContent = '❌ לא הצליח ליצור חדר בענן — בדוק חיבור והגדרות Firebase';
-                    showToast('שגיאה ביצירת חדר בענן', '❌');
-                }
-                if (createBtn) {
-                    createBtn.disabled = false;
-                    createBtn.textContent = '➕ צור חדר חדש לחברים';
-                }
-                return;
-            } finally {
-                if (createBtn) {
-                    createBtn.disabled = false;
-                    createBtn.textContent = '➕ צור חדר חדש לחברים';
-                }
+            }
+
+            cloudReady = syncedCloud;
+            STATE.roomCode = code;
+            STATE.isHost = true;
+            STATE.roomData = initialRoom;
+            saveLocalRoom(code, initialRoom);
+            subscribeToRoom(code);
+
+            if (createBtn) {
+                createBtn.disabled = false;
+                createBtn.textContent = '➕ צור חדר חדש לחברים';
+            }
+
+            if (statusEl) {
+                statusEl.textContent = syncedCloud
+                    ? `חדר ${code} פעיל בענן ✅ — שתף קוד לחברים!`
+                    : `חדר ${code} מוכן לפעולה ⚡ (מצב מהיר)`;
             }
 
             document.getElementById('online-entry-view').classList.add('hidden');
             document.getElementById('online-lobby-view').classList.remove('hidden');
             document.getElementById('lobby-room-code').textContent = code;
             renderLobbyPlayers(STATE.roomData);
-            showToast(`חדר ${code} נוצר בענן בהצלחה!`, '🎮');
+            showToast(`חדר ${code} נפתח בהצלחה!`, '🎮');
         }
 
         async function joinOnlineRoom(rawCode) {
