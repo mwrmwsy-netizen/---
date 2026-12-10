@@ -439,6 +439,114 @@
             </div>
 
             <button id="save-steering-btn" class="mt-4 w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm transition flex items-center justify-center gap-2">
+                <span>✅</span>
+                <span>שמור וחזור</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Pause Modal -->
+    <div id="pause-modal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
+        <div class="glass-panel max-w-sm w-full rounded-3xl p-6 text-white text-center shadow-2xl border border-slate-700 space-y-2.5">
+            <h2 class="text-2xl font-black mb-3">המשחק מושהה</h2>
+            <button id="resume-btn" class="w-full py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base transition">
+                המשך בקרב ▶️
+            </button>
+            <button id="pause-dj-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm transition">
+                🎵 החלף מקצב לכולם
+            </button>
+            <button id="pause-steering-btn" class="w-full py-2.5 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-bold text-sm transition">
+                ⚙️ הגדרות שליטה 360°
+            </button>
+            <button id="restart-btn" class="w-full py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm transition">
+                התחל מחדש 🔄
+            </button>
+            <button id="menu-btn" class="w-full py-2.5 rounded-2xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-rose-200 font-bold text-sm transition">
+                יציאה לתפריט 🏠
+            </button>
+        </div>
+    </div>
+
+    <!-- End Match Modal -->
+    <div id="end-modal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div class="glass-panel max-w-md w-full rounded-3xl p-6 sm:p-8 text-white text-center shadow-2xl border border-slate-700">
+            <div id="end-emoji" class="text-5xl mb-2">🏆</div>
+            <h2 id="end-title" class="text-3xl font-black mb-2">ניצחון לקבוצה!</h2>
+            <p id="end-subtitle" class="text-slate-300 text-sm mb-6">כל כלי היריב חוסלו.</p>
+            <div class="flex flex-col sm:flex-row gap-3">
+                <button id="play-again-btn" class="flex-1 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base transition">
+                    קרב חוזר ⚔️
+                </button>
+                <button id="back-menu-btn" class="flex-1 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-base transition">
+                    תפריט ראשי
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Auto-Update Notification Banner ("עדכן עכשיו") -->
+    <div id="update-banner" class="hidden fixed top-3 inset-x-0 z-[70] flex justify-center px-3 pointer-events-none">
+        <div class="pointer-events-auto flex items-center gap-3 bg-slate-900/95 border-2 border-emerald-400 text-white px-4 py-2.5 rounded-2xl shadow-2xl backdrop-blur-md">
+            <span class="text-xl animate-bounce">🚀</span>
+            <div class="text-right">
+                <div class="text-xs sm:text-sm font-black text-emerald-300">עלתה גרסה חדשה לאתר!</div>
+                <div id="update-version-sub" class="text-[11px] text-slate-300">לחץ לטעינת העדכון האחרון</div>
+            </div>
+            <button id="apply-update-now-btn" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-black text-xs sm:text-sm shadow-lg transition shrink-0">
+                עדכן עכשיו 🔄
+            </button>
+        </div>
+    </div>
+
+    <!-- Floating Toast Notification -->
+    <div id="toast-msg" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-sky-400/60 text-white text-xs sm:text-sm font-extrabold shadow-2xl"></div>
+
+    <!-- Firebase SDK & Main Game Engine -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, arrayUnion } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ==========================================
+        // 1. MULTIPLAYER CLOUD & LOCAL FALLBACK SETUP
+        // ==========================================
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'tactical-vehicles-360';
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let cloudReady = false;
+        let roomUnsubscribe = null;
+        let localRoomPollTimer = null;
+
+        let localSessionUid = sessionStorage.getItem('tactical_session_uid');
+        if (!localSessionUid) {
+            localSessionUid = 'usr_' + Math.random().toString(36).slice(2, 10);
+            sessionStorage.setItem('tactical_session_uid', localSessionUid);
+        }
+
+        function getActiveUid() {
+            return currentUser?.uid || localSessionUid;
+        }
+
+        function getRoomDocRef(code) {
+            return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
+        }
+
+        function saveLocalRoom(code, data) {
+            try {
+                localStorage.setItem(`tactical_room_${code}`, JSON.stringify(data));
+            } catch (e) {}
+        }
+
+        function loadLocalRoom(code) {
+            try {
+                const raw = localStorage.getItem(`tactical_room_${code}`);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
         function parseFlexibleFirebaseConfig(raw) {
             if (!raw || typeof raw !== 'string') return null;
             const trimmed = raw.trim();
@@ -461,13 +569,11 @@
         }
 
         function resolveFirebaseConfig() {
-            // 1. Environment-provided config
             if (typeof __firebase_config !== 'undefined' && __firebase_config) {
                 try {
                     return typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
                 } catch (e) {}
             }
-            // 2. URL query parameter (?cfg=...) shared by host
             try {
                 const params = new URLSearchParams(window.location.search);
                 const urlCfg = params.get('cfg');
@@ -479,7 +585,6 @@
                     }
                 }
             } catch (e) {}
-            // 3. Previously saved config in localStorage
             try {
                 const saved = localStorage.getItem('tactical_firebase_cfg');
                 if (saved) {
@@ -488,6 +593,29 @@
                 }
             } catch (e) {}
             return null;
+        }
+
+        function setOnlineStatusBanner(msg, type = 'info') {
+            const el = document.getElementById('online-status-banner');
+            if (!el) return;
+            el.textContent = msg;
+            if (type === 'ok') {
+                el.className = 'flex-1 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs font-bold text-center';
+            } else if (type === 'err') {
+                el.className = 'flex-1 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-bold text-center';
+            } else {
+                el.className = 'flex-1 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold text-center';
+            }
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('toast-msg');
+            if (!el) return;
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
         }
 
         async function initMultiplayerCloud() {
@@ -537,65 +665,6 @@
             } catch (err) {
                 console.warn('Cloud init fallback:', err);
                 setOnlineStatusBanner('שגיאה בחיבור לענן • בדוק הגדרות ב-"⚙️ ענן"', 'err');
-            }
-        }
-
-        function setOnlineStatusBanner(msg, type = 'info') {
-            const el = document.getElementById('online-status-banner');
-            if (!el) return;
-            el.textContent = msg;
-            if (type === 'ok') {
-                el.className = 'mb-3 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs font-bold text-center';
-            } else if (type === 'err') {
-                el.className = 'mb-3 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-bold text-center';
-            } else {
-                el.className = 'mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold text-center';
-            }
-        }
-
-        let toastTimer = null;
-        function showToast(msg) {
-            const el = document.getElementById('toast-msg');
-            if (!el) return;
-            el.textContent = msg;
-            el.classList.remove('hidden');
-            if (toastTimer) clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
-        }
-
-        async function initMultiplayerCloud() {
-            const savedName = localStorage.getItem('tactical_player_name');
-            if (savedName) {
-                const nameInput = document.getElementById('player-name-input');
-                if (nameInput) nameInput.value = savedName;
-            }
-
-            try {
-                if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-                    const cfg = JSON.parse(__firebase_config);
-                    const app = initializeApp(cfg);
-                    auth = getAuth(app);
-                    db = getFirestore(app);
-
-                    onAuthStateChanged(auth, (user) => {
-                        if (user) {
-                            currentUser = user;
-                            cloudReady = true;
-                            setOnlineStatusBanner('מחובר לענן המשחקים ✅ פתח חדר או הצטרף לחבר', 'ok');
-                        }
-                    });
-
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await signInWithCustomToken(auth, __initial_auth_token);
-                    } else {
-                        await signInAnonymously(auth);
-                    }
-                } else {
-                    setOnlineStatusBanner('מצב מקומי פעיל (ניתן לשחק בלשוניות שונות בדפדפן)', 'warn');
-                }
-            } catch (err) {
-                console.warn('Cloud init fallback:', err);
-                setOnlineStatusBanner('מצב מקומי פעיל (הענן לא זמין כרגע)', 'warn');
             }
         }
 
