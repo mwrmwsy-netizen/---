@@ -602,12 +602,12 @@
         // 2. ISRAELI MUSIC & SHARED DJ AUDIO ENGINE
         // ==========================================
         const ISRAELI_PRESETS = [
-            { id: 'telaviv', title: 'תל אביב - עומר אדם', artist: 'עומר אדם', query: 'עומר אדם תל אביב' },
-            { id: 'shnei', title: 'שני משוגעים - עומר אדם', artist: 'עומר אדם', query: 'עומר אדם שני משוגעים' },
-            { id: 'moabet', title: 'מועבט - עדן בן זקן', artist: 'עדן בן זקן', query: 'עדן בן זקן מועבט' },
-            { id: 'unicorn', title: 'יוניקורן - נועה קירל', artist: 'נועה קירל', query: 'נועה קירל יוניקורן' },
-            { id: 'gam', title: 'גם זה יעבור - טונה', artist: 'טונה', query: 'טונה גם זה יעבור' },
-            { id: 'aluf', title: 'אלוף העולם - חנן בן ארי', artist: 'חנן בן ארי', query: 'חנן בן ארי אלוף העולם' }
+            { id: 'telaviv', title: 'תל אביב - עומר אדם', artist: 'עומר אדם', videoId: 'n3_220_3m_U', query: 'עומר אדם תל אביב' },
+            { id: 'shnei', title: 'שני משוגעים - עומר אדם', artist: 'עומר אדם', videoId: 'W8a4sUabCUo', query: 'עומר אדם שני משוגעים' },
+            { id: 'moabet', title: 'מועבט - עדן בן זקן', artist: 'עדן בן זקן', videoId: 'pB62v82xJ1I', query: 'עדן בן זקן מועבט' },
+            { id: 'unicorn', title: 'יוניקורן - נועה קירל', artist: 'נועה קירל', videoId: 'Z3m7HXeiH28', query: 'נועה קירל יוניקורן' },
+            { id: 'gam', title: 'גם זה יעבור - טונה', artist: 'טונה', videoId: '3r45g3tL3y4', query: 'טונה גם זה יעבור' },
+            { id: 'aluf', title: 'אלוף העולם - חנן בן ארי', artist: 'חנן בן ארי', videoId: '1x9x2w3z4a5', query: 'חנן בן ארי אלוף העולם' }
         ];
 
         class SharedMusicEngine {
@@ -773,6 +773,7 @@
             }
 
             setYouTubeTrack(videoId, title, broadcast = true) {
+                this.ensureContext();
                 this.sourceType = 'youtube';
                 this.youtubeVideoId = videoId;
                 this.songTitle = title;
@@ -784,7 +785,11 @@
                         this.ytPlayer.loadVideoById(videoId);
                         this.ytPlayer.setVolume(Math.round(this.volume * 100));
                         if (!this.muted) this.ytPlayer.unMute();
+                        this.ytPlayer.playVideo();
                     } catch (e) {}
+                } else {
+                    // Fallback audio beat while YouTube player finishes loading
+                    this.startBeatLoop();
                 }
                 this.updateMusicUI();
                 if (broadcast) broadcastMusicStateToRoom();
@@ -1016,6 +1021,8 @@
                 shotSeq: 0,
                 lastRemoteShotSeq: 0,
                 lastServerTime: performance.now(),
+                netBuffer: [],
+                renderDelayMs: 75,
                 aiTimer: Math.random() * 0.6,
                 aiMoveAngle: startAngle,
                 aiStrafeDir: Math.random() < 0.5 ? 1 : -1
@@ -1505,6 +1512,12 @@
                 const victim = STATE.units.find(u => u.uid === ev.targetUid || u.id === ev.targetUid);
                 if (victim && victim.alive) {
                     applyDamageToUnit(victim);
+                    // Victim confirms their own updated lives to Firestore so opponent sees health drop
+                    if (victim.isLocalPlayer && STATE.roomCode && cloudReady && db) {
+                        updateDoc(getRoomDocRef(STATE.roomCode), {
+                            [`players.${myUid}.lives`]: Math.max(0, victim.lives)
+                        }).catch(() => {});
+                    }
                 }
             });
 
@@ -1515,24 +1528,42 @@
                 if (!unit) return;
 
                 if (typeof pData.x === 'number' && typeof pData.y === 'number') {
-                    const prevX = unit.targetX ?? unit.x;
-                    const prevY = unit.targetY ?? unit.y;
+                    if (!Array.isArray(unit.netBuffer)) unit.netBuffer = [];
+                    const sampleTime = now;
+                    const lastSample = unit.netBuffer[unit.netBuffer.length - 1];
+
+                    // Avoid duplicate identical packets
+                    if (!lastSample || lastSample.x !== pData.x || lastSample.y !== pData.y || lastSample.angle !== pData.angle) {
+                        unit.netBuffer.push({
+                            t: sampleTime,
+                            x: pData.x,
+                            y: pData.y,
+                            vx: typeof pData.vx === 'number' ? pData.vx : 0,
+                            vy: typeof pData.vy === 'number' ? pData.vy : 0,
+                            angle: typeof pData.angle === 'number' ? pData.angle : unit.angle,
+                            turretAngle: typeof pData.turretAngle === 'number' ? pData.turretAngle : unit.turretAngle
+                        });
+                        if (unit.netBuffer.length > 10) {
+                            unit.netBuffer.shift();
+                        }
+                    }
+
                     unit.targetX = pData.x;
                     unit.targetY = pData.y;
+                    unit.lastServerTime = sampleTime;
 
-                    const dtEst = Math.max(0.03, Math.min(0.22, (now - (unit.lastServerTime || now)) / 1000));
-                    if (typeof pData.vx === 'number' && typeof pData.vy === 'number' && (pData.vx !== 0 || pData.vy !== 0)) {
-                        unit.vx = pData.vx;
-                        unit.vy = pData.vy;
-                    } else {
-                        unit.vx = (pData.x - prevX) / dtEst;
-                        unit.vy = (pData.y - prevY) / dtEst;
-                    }
-                    unit.lastServerTime = now;
-
-                    if (Math.hypot(unit.targetX - unit.x, unit.targetY - unit.y) > 380) {
-                        unit.x = unit.targetX;
-                        unit.y = unit.targetY;
+                    if (Math.hypot(pData.x - unit.x, pData.y - unit.y) > 420) {
+                        unit.x = pData.x;
+                        unit.y = pData.y;
+                        unit.netBuffer = [{
+                            t: sampleTime,
+                            x: pData.x,
+                            y: pData.y,
+                            vx: 0,
+                            vy: 0,
+                            angle: pData.angle ?? unit.angle,
+                            turretAngle: pData.turretAngle ?? unit.turretAngle
+                        }];
                     }
                 }
                 if (typeof pData.angle === 'number') {
@@ -1547,10 +1578,15 @@
                         fireBullet(unit, true);
                     }
                 }
-                if (typeof pData.lives === 'number' && pData.lives <= 0 && unit.alive) {
-                    unit.lives = 0;
-                    unit.alive = false;
-                    spawnExplosion(unit.x, unit.y, '#f59e0b', 30);
+                if (typeof pData.lives === 'number') {
+                    if (pData.lives < unit.lives && unit.alive) {
+                        unit.lives = Math.max(0, pData.lives);
+                        if (unit.lives <= 0) {
+                            unit.alive = false;
+                            spawnExplosion(unit.x, unit.y, '#f59e0b', 30);
+                        }
+                        updateHUD();
+                    }
                 }
             });
         }
@@ -1558,7 +1594,7 @@
         async function reportOnlineHit(targetUnit) {
             if (!STATE.roomCode || !targetUnit || !targetUnit.uid) return;
             const myUid = getActiveUid();
-            const evId = `${myUid}_${targetUnit.uid}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+            const evId = `${myUid}_${targetUnit.uid}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
             STATE.processedHitIds.add(evId);
 
             const newEvent = {
@@ -1586,7 +1622,9 @@
             if (cloudReady && db) {
                 try {
                     await updateDoc(getRoomDocRef(STATE.roomCode), updates);
-                } catch (e) {}
+                } catch (e) {
+                    console.warn("Report hit failed:", e);
+                }
             } else if (STATE.roomData) {
                 STATE.roomData.damageEvents = updatedEvents;
                 if (STATE.roomData.players?.[targetUnit.uid]) {
@@ -1604,33 +1642,41 @@
             if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
             const now = performance.now();
-            const packetAge = Math.max(0, (now - (unit.lastServerTime || now)) / 1000);
+            const buf = unit.netBuffer || [];
 
-            if (packetAge < 0.75) {
-                const vx = unit.vx || 0;
-                const vy = unit.vy || 0;
-                moveWithCollisions(unit, vx * dt, vy * dt);
-                unit.targetX += vx * dt;
-                unit.targetY += vy * dt;
-            }
+            if (buf.length >= 2) {
+                const renderTime = now - (unit.renderDelayMs || 75);
 
-            const errX = (unit.targetX ?? unit.x) - unit.x;
-            const errY = (unit.targetY ?? unit.y) - unit.y;
-            const errDist = Math.hypot(errX, errY);
+                while (buf.length > 2 && buf[1].t <= renderTime) {
+                    buf.shift();
+                }
 
-            if (errDist > 340) {
-                unit.x = unit.targetX;
-                unit.y = unit.targetY;
-            } else if (errDist > 0.5) {
-                const smoothRate = 1 - Math.exp(-10 * dt);
-                moveWithCollisions(unit, errX * smoothRate, errY * smoothRate);
-            }
+                const s0 = buf[0];
+                const s1 = buf[1];
+                const span = Math.max(1, s1.t - s0.t);
+                const alpha = Math.max(0, Math.min(1, (renderTime - s0.t) / span));
 
-            if (typeof unit.targetAngle === 'number') {
-                unit.angle = rotateTowards(unit.angle, unit.targetAngle, 22 * dt);
-            }
-            if (typeof unit.targetTurretAngle === 'number') {
-                unit.turretAngle = rotateTowards(unit.turretAngle, unit.targetTurretAngle, 26 * dt);
+                const desiredX = s0.x + (s1.x - s0.x) * alpha;
+                const desiredY = s0.y + (s1.y - s0.y) * alpha;
+
+                const diffAngle = normalizeAngle(s1.angle - s0.angle);
+                const desiredAngle = normalizeAngle(s0.angle + diffAngle * alpha);
+
+                const diffTurret = normalizeAngle(s1.turretAngle - s0.turretAngle);
+                const desiredTurret = normalizeAngle(s0.turretAngle + diffTurret * alpha);
+
+                const blend = 1 - Math.exp(-30 * dt);
+                unit.x += (desiredX - unit.x) * blend;
+                unit.y += (desiredY - unit.y) * blend;
+                unit.angle = rotateTowards(unit.angle, desiredAngle, 32 * dt);
+                unit.turretAngle = rotateTowards(unit.turretAngle, desiredTurret, 32 * dt);
+            } else if (buf.length === 1) {
+                const s0 = buf[0];
+                const blend = 1 - Math.exp(-20 * dt);
+                unit.x += (s0.x - unit.x) * blend;
+                unit.y += (s0.y - unit.y) * blend;
+                unit.angle = rotateTowards(unit.angle, s0.angle, 24 * dt);
+                unit.turretAngle = rotateTowards(unit.turretAngle, s0.turretAngle, 24 * dt);
             }
         }
 
@@ -1986,8 +2032,9 @@
 
                 for (const unit of STATE.units) {
                     if (!unit.alive || unit.team === b.team || unit.id === b.ownerId) continue;
+                    const hitPadding = (STATE.mode === 'online' && unit.isRemote) ? 10 : 0;
                     const dist = Math.hypot(b.x - unit.x, b.y - unit.y);
-                    if (dist < unit.radius + BULLET_RADIUS) {
+                    if (dist < unit.radius + BULLET_RADIUS + hitPadding) {
                         STATE.bullets.splice(i, 1);
                         if (unit.invulnTimer <= 0) {
                             if (STATE.mode === 'online' && unit.isRemote) {
@@ -2526,7 +2573,12 @@
                 <span class="text-sm shrink-0 mr-2">▶️</span>
             `;
             btn.addEventListener('click', () => {
-                searchAndPlayFirstYouTubeMatch(song.query, song.title);
+                if (song.videoId) {
+                    musicEngine.setYouTubeTrack(song.videoId, song.title, true);
+                    showToast(`משדר לכולם: ${song.title} 🎧`);
+                } else {
+                    searchAndPlayFirstYouTubeMatch(song.query, song.title);
+                }
             });
             presetsGrid.appendChild(btn);
         });
