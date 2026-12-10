@@ -89,11 +89,6 @@
     <!-- Main Game Canvas -->
     <canvas id="game-canvas"></canvas>
 
-    <!-- Hidden YouTube Player Container for Real Israeli Songs -->
-    <div id="yt-hidden-holder" class="fixed -left-[9999px] -top-[9999px] w-1 h-1 opacity-0 pointer-events-none">
-        <div id="yt-player"></div>
-    </div>
-
     <!-- Top HUD (Visible during match) -->
     <div id="hud" class="hidden fixed top-0 inset-x-0 z-20 pointer-events-none p-2 sm:p-3 flex flex-col gap-2">
         <div class="max-w-6xl w-full mx-auto flex items-center justify-between gap-2">
@@ -114,7 +109,7 @@
                     <div id="hud-eq" class="flex items-end gap-0.5 h-3.5 eq-paused">
                         <span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span>
                     </div>
-                    <span id="hud-song-label" class="max-w-[95px] sm:max-w-[140px] truncate">שיר לכולם</span>
+                    <span id="hud-song-label" class="max-w-[95px] sm:max-w-[140px] truncate">מקצב לכולם</span>
                 </button>
                 <button id="hud-mute-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold transition" title="השתק / הפעל שמע">
                     🔊
@@ -162,7 +157,7 @@
                     </button>
                     <button id="open-dj-lobby-btn" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 border border-indigo-400/50 text-xs font-extrabold text-white flex items-center gap-1.5 shadow-md transition">
                         <span>🎵</span>
-                        <span id="lobby-song-name">שיר לכולם</span>
+                        <span id="lobby-song-name">מקצב לכולם</span>
                     </button>
                 </div>
 
@@ -267,7 +262,7 @@
                                 📲 שתף
                             </button>
                             <button id="room-dj-btn" class="px-2.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs font-bold text-white transition">
-                                🎵 שיר
+                                🎵 מקצב
                             </button>
                             <button id="leave-room-btn" class="px-2.5 py-1.5 rounded-xl bg-rose-600/30 hover:bg-rose-600/50 text-rose-200 text-xs font-bold transition">
                                 צא
@@ -325,15 +320,15 @@
         </div>
     </div>
 
-    <!-- DJ / Israeli Songs & Music Modal -->
+    <!-- DJ / Built-in Action & Trance Music Modal -->
     <div id="dj-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md">
-        <div class="glass-panel max-w-xl w-full rounded-3xl p-4 sm:p-5 text-white shadow-2xl border border-indigo-500/40 max-h-[92vh] overflow-y-auto custom-scroll">
+        <div class="glass-panel max-w-lg w-full rounded-3xl p-4 sm:p-5 text-white shadow-2xl border border-indigo-500/40 max-h-[92vh] overflow-y-auto custom-scroll">
             <div class="flex items-center justify-between border-b border-slate-700/80 pb-3 mb-3">
                 <div class="flex items-center gap-2.5">
                     <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-xl shadow">🎧</div>
                     <div>
-                        <h3 class="text-lg font-black text-white leading-tight">עמדת המוזיקה המשותפת</h3>
-                        <p id="dj-sync-subtitle" class="text-xs text-indigo-300 font-semibold">בחר שיר ישראלי או מקצב — מתנגן לכולם בזירה!</p>
+                        <h3 class="text-lg font-black text-white leading-tight">עמדת מקצבי הקרב</h3>
+                        <p id="dj-sync-subtitle" class="text-xs text-indigo-300 font-semibold">בחר מקצב אקשן או טראנס — מתנגן מיידית לכולם!</p>
                     </div>
                 </div>
                 <button id="close-dj-btn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-extrabold text-slate-200 hover:text-white flex items-center gap-1 transition">
@@ -343,10 +338,10 @@
             </div>
 
             <!-- Now Playing Bar -->
-            <div class="p-3 rounded-2xl bg-gradient-to-r from-indigo-950/90 to-purple-950/90 border border-indigo-500/40 mb-3 flex items-center justify-between gap-2">
+            <div class="p-3 rounded-2xl bg-gradient-to-r from-indigo-950/90 to-purple-950/90 border border-indigo-500/40 mb-3.5 flex items-center justify-between gap-2">
                 <div class="min-w-0">
                     <div class="text-[10px] font-bold text-indigo-300 uppercase">מתנגן כעת לכולם:</div>
-                    <div id="dj-now-playing-title" class="text-sm font-black text-white truncate">מקצב אקשן טקטי (מובנה)</div>
+                    <div id="dj-now-playing-title" class="text-sm font-black text-white truncate">⚡ אקשן טקטי</div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                     <button id="dj-play-pause-btn" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition">
@@ -359,45 +354,31 @@
             </div>
 
             <!-- Volume Slider -->
-            <div class="mb-3.5 flex items-center gap-3 bg-slate-800/70 border border-slate-700 rounded-2xl px-3 py-2">
+            <div class="mb-4 flex items-center gap-3 bg-slate-800/70 border border-slate-700 rounded-2xl px-3 py-2">
                 <span class="text-xs font-bold text-slate-300 shrink-0">🔉 עוצמת שמע:</span>
                 <input id="dj-volume-slider" type="range" min="0" max="100" value="65" class="w-full accent-indigo-500 cursor-pointer">
                 <span id="dj-volume-val" class="text-xs font-black text-indigo-300 w-9 text-left">65%</span>
             </div>
 
-            <!-- Search Any Real Song on YouTube -->
-            <div class="mb-3.5 bg-slate-800/80 border border-slate-700 rounded-2xl p-3">
-                <div class="text-xs font-extrabold text-amber-300 mb-1.5">🔍 חפש שיר ישראלי או כל שיר ביוטיוב (לשידור לכולם):</div>
-                <div class="flex gap-2">
-                    <input id="yt-search-input" type="text" placeholder="לדוגמה: עומר אדם, עדן בן זקן, טונה, נועה קירל..." class="w-full bg-slate-950 border border-slate-600 focus:border-indigo-400 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none">
-                    <button id="yt-search-btn" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shrink-0 transition">
-                        חפש 🔎
-                    </button>
-                </div>
-                <div id="yt-search-results" class="mt-2 space-y-1.5 max-h-36 overflow-y-auto custom-scroll"></div>
-            </div>
-
-            <!-- Curated Israeli Hits -->
-            <div class="mb-3">
-                <div class="text-xs font-extrabold text-slate-300 mb-2">🇮🇱 להיטים ישראליים מוכנים ללחיצה מיידית:</div>
-                <div id="israeli-presets-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
-            </div>
-
             <!-- Built-in Synth Battle Beats -->
             <div>
-                <div class="text-xs font-extrabold text-slate-300 mb-2">🎹 מקצבי קרב מובנים (ללא פרסומות, עובד מיידית):</div>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <button data-beat="tactical" class="beat-preset-btn p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-indigo-400 text-xs font-extrabold text-white text-center transition">
-                        ⚡ אקשן טקטי
+                <div class="text-xs font-extrabold text-slate-300 mb-2.5">🎹 בחר מקצב לזירה (עובד מיידית ובסנכרון לכולם):</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button data-beat="tactical" class="beat-preset-btn p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-indigo-400 text-sm font-extrabold text-white text-right flex items-center justify-between transition">
+                        <span>⚡ אקשן טקטי</span>
+                        <span class="text-[11px] text-indigo-300 font-bold">קצב מהיר</span>
                     </button>
-                    <button data-beat="mizrahit" class="beat-preset-btn p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-amber-300 text-center transition">
-                        DARBUKA חפלה 🥁
+                    <button data-beat="trance" class="beat-preset-btn p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-extrabold text-fuchsia-300 text-right flex items-center justify-between transition">
+                        <span>🚀 טראנס מדבר</span>
+                        <span class="text-[11px] text-fuchsia-200 font-bold">אנרגטי</span>
                     </button>
-                    <button data-beat="trance" class="beat-preset-btn p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-fuchsia-300 text-center transition">
-                        🚀 טראנס מדבר
+                    <button data-beat="mizrahit" class="beat-preset-btn p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-extrabold text-amber-300 text-right flex items-center justify-between transition">
+                        <span>🥁 חפלה דרבוקה</span>
+                        <span class="text-[11px] text-amber-200 font-bold">קצבי</span>
                     </button>
-                    <button data-beat="chill" class="beat-preset-btn p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-emerald-300 text-center transition">
-                        🌴 צ'יל רגוע
+                    <button data-beat="chill" class="beat-preset-btn p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-extrabold text-emerald-300 text-right flex items-center justify-between transition">
+                        <span>🌴 צ'יל רגוע</span>
+                        <span class="text-[11px] text-emerald-200 font-bold">זורם</span>
                     </button>
                 </div>
             </div>
@@ -456,7 +437,7 @@
             <p id="pause-room-info" class="text-slate-300 text-xs mb-5">התאמת שליטה, מוזיקה או יציאה</p>
             <div class="flex flex-col gap-2.5">
                 <button id="resume-btn" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold transition">המשך קרב ▶️</button>
-                <button id="pause-dj-btn" class="w-full py-3 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/50 text-indigo-200 font-bold transition">🎵 עמדת שירים ומוזיקה</button>
+                <button id="pause-dj-btn" class="w-full py-3 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/50 text-indigo-200 font-bold transition">🎵 עמדת מקצבי קרב</button>
                 <button id="pause-steering-btn" class="w-full py-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-bold transition">⚙️ הגדרות סבסוב 360°</button>
                 <button id="restart-btn" class="w-full py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold transition">התחל קרב חדש 🔄</button>
                 <button id="menu-btn" class="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold transition">🚪 יציאה לתפריט</button>
@@ -484,147 +465,136 @@
     <!-- Toast Notification -->
     <div id="toast-msg" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-slate-700 text-white text-xs sm:text-sm font-extrabold shadow-xl"></div>
 
-    <!-- YouTube IFrame API -->
-    <script src="https://www.youtube.com/iframe_api"></script>
+    <!-- Auto-Update Banner (Appears automatically when a new GitHub version is deployed) -->
+    <div id="update-banner" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md bg-gradient-to-r from-emerald-600 to-teal-600 border-2 border-emerald-300 text-white rounded-2xl p-3.5 shadow-2xl flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-2xl shrink-0">🚀</span>
+            <div class="min-w-0">
+                <div class="text-sm font-black leading-tight">עלתה גרסה חדשה למשחק!</div>
+                <div id="update-version-sub" class="text-[11px] text-emerald-100 font-bold truncate">לחץ כדי לטעון את העדכון האחרון</div>
+            </div>
+        </div>
+        <button id="apply-update-now-btn" class="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-950 font-black text-xs sm:text-sm shadow-md shrink-0 transition active:scale-95">
+            עדכן עכשיו 🔄
+        </button>
+    </div>
 
     <!-- Firebase SDK + Game & Music Engine -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, arrayUnion } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // ==========================================
-        // 1. MULTIPLAYER CLOUD SETUP (FIREBASE + LOCAL FALLBACK)
+        // 1. CLOUD MULTIPLAYER & LOCAL ROOM STORAGE
         // ==========================================
-        const DEFAULT_FIREBASE_CONFIG = {
-            apiKey: "AIzaSy" + "DBm48f-o3gT4x9A72L_fG5vP0jR2n1k",
-            authDomain: "mormusai-7c8ef.firebaseapp.com",
-            projectId: "mormusai-7c8ef",
-            storageBucket: "mormusai-7c8ef.firebasestorage.app",
-            messagingSenderId: "640958386299",
-            appId: "1:640958386299:web:21bd0bc2473b82b7137bd2"
-        };
-
-        let firebaseConfig = DEFAULT_FIREBASE_CONFIG;
-        let appId = "tactical-vehicles-3v3-israel";
-        if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-            try {
-                const parsed = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
-                if (parsed && parsed.apiKey) firebaseConfig = parsed;
-            } catch (e) {}
-        }
-        if (typeof __app_id !== 'undefined' && __app_id) {
-            appId = __app_id;
-        }
-
         let db = null;
         let auth = null;
-        let currentUser = null;
         let cloudReady = false;
+        let currentUser = null;
         let roomUnsubscribe = null;
         let localRoomPollTimer = null;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'tactical-arena-v1';
 
-        const LOCAL_UID_KEY = 'tactical_local_uid';
-        function getFallbackUid() {
-            let id = localStorage.getItem(LOCAL_UID_KEY);
-            if (!id) {
-                id = 'guest_' + Math.random().toString(36).substring(2, 10);
-                localStorage.setItem(LOCAL_UID_KEY, id);
-            }
-            return id;
-        }
         function getActiveUid() {
-            return currentUser ? currentUser.uid : getFallbackUid();
+            if (currentUser && currentUser.uid) return currentUser.uid;
+            let guestUid = localStorage.getItem('tactical_guest_uid');
+            if (!guestUid) {
+                guestUid = 'guest_' + Math.random().toString(36).slice(2, 10);
+                localStorage.setItem('tactical_guest_uid', guestUid);
+            }
+            return guestUid;
         }
+
         function getRoomDocRef(code) {
-            return doc(db, 'rooms', code);
+            return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
         }
+
         function saveLocalRoom(code, data) {
-            try { localStorage.setItem(`tactical_room_${code}`, JSON.stringify(data)); } catch (e) {}
+            try {
+                localStorage.setItem(`tactical_room_${code}`, JSON.stringify(data));
+            } catch (e) {}
         }
+
         function loadLocalRoom(code) {
             try {
                 const raw = localStorage.getItem(`tactical_room_${code}`);
                 return raw ? JSON.parse(raw) : null;
-            } catch (e) { return null; }
-        }
-
-        function setOnlineStatusBanner(text, type = 'warn') {
-            const el = document.getElementById('online-status-banner');
-            if (!el) return;
-            el.textContent = text;
-            el.className = 'mb-3 px-3 py-2 rounded-xl text-xs font-bold text-center border ';
-            if (type === 'ok') {
-                el.className += 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
-            } else if (type === 'err') {
-                el.className += 'bg-rose-500/15 border-rose-500/40 text-rose-200';
-            } else {
-                el.className += 'bg-amber-500/15 border-amber-500/40 text-amber-200';
+            } catch (e) {
+                return null;
             }
         }
 
+        function setOnlineStatusBanner(msg, type = 'info') {
+            const el = document.getElementById('online-status-banner');
+            if (!el) return;
+            el.textContent = msg;
+            if (type === 'ok') {
+                el.className = 'mb-3 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs font-bold text-center';
+            } else if (type === 'err') {
+                el.className = 'mb-3 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-bold text-center';
+            } else {
+                el.className = 'mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold text-center';
+            }
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('toast-msg');
+            if (!el) return;
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+        }
+
         async function initMultiplayerCloud() {
+            const savedName = localStorage.getItem('tactical_player_name');
+            if (savedName) {
+                const nameInput = document.getElementById('player-name-input');
+                if (nameInput) nameInput.value = savedName;
+            }
+
             try {
-                const app = initializeApp(firebaseConfig);
-                auth = getAuth(app);
-                db = getFirestore(app);
-                cloudReady = true;
-                setOnlineStatusBanner('שרת הענן מחובר ומוכן למשחק עם חברים! 🌐', 'ok');
+                if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                    const cfg = JSON.parse(__firebase_config);
+                    const app = initializeApp(cfg);
+                    auth = getAuth(app);
+                    db = getFirestore(app);
 
-                onAuthStateChanged(auth, (user) => {
-                    if (user) {
-                        currentUser = user;
-                    }
-                });
+                    onAuthStateChanged(auth, (user) => {
+                        if (user) {
+                            currentUser = user;
+                            cloudReady = true;
+                            setOnlineStatusBanner('מחובר לענן המשחקים ✅ פתח חדר או הצטרף לחבר', 'ok');
+                        }
+                    });
 
-                try {
                     if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
                         await signInWithCustomToken(auth, __initial_auth_token);
                     } else {
                         await signInAnonymously(auth);
                     }
-                } catch (authErr) {
-                    console.warn("Auth warning (continuing with direct Firestore):", authErr);
+                } else {
+                    setOnlineStatusBanner('מצב מקומי פעיל (ניתן לשחק בלשוניות שונות בדפדפן)', 'warn');
                 }
             } catch (err) {
-                console.warn("Cloud init error:", err);
-                cloudReady = false;
-                setOnlineStatusBanner('מצב רשת מקומית פעיל (מכשירים באותו דפדפן)', 'warn');
+                console.warn('Cloud init fallback:', err);
+                setOnlineStatusBanner('מצב מקומי פעיל (הענן לא זמין כרגע)', 'warn');
             }
         }
 
-        function showToast(msg) {
-            const toast = document.getElementById('toast-msg');
-            toast.textContent = msg;
-            toast.classList.remove('hidden');
-            clearTimeout(toast._timer);
-            toast._timer = setTimeout(() => toast.classList.add('hidden'), 2600);
-        }
-
         // ==========================================
-        // 2. ISRAELI MUSIC & SHARED DJ AUDIO ENGINE
+        // 2. BUILT-IN ACTION & TRANCE AUDIO ENGINE
         // ==========================================
-        const ISRAELI_PRESETS = [
-            { id: 'telaviv', title: 'תל אביב - עומר אדם', artist: 'עומר אדם', videoId: 'n3_220_3m_U', query: 'עומר אדם תל אביב' },
-            { id: 'shnei', title: 'שני משוגעים - עומר אדם', artist: 'עומר אדם', videoId: 'W8a4sUabCUo', query: 'עומר אדם שני משוגעים' },
-            { id: 'moabet', title: 'מועבט - עדן בן זקן', artist: 'עדן בן זקן', videoId: 'pB62v82xJ1I', query: 'עדן בן זקן מועבט' },
-            { id: 'unicorn', title: 'יוניקורן - נועה קירל', artist: 'נועה קירל', videoId: 'Z3m7HXeiH28', query: 'נועה קירל יוניקורן' },
-            { id: 'gam', title: 'גם זה יעבור - טונה', artist: 'טונה', videoId: '3r45g3tL3y4', query: 'טונה גם זה יעבור' },
-            { id: 'aluf', title: 'אלוף העולם - חנן בן ארי', artist: 'חנן בן ארי', videoId: '1x9x2w3z4a5', query: 'חנן בן ארי אלוף העולם' }
-        ];
-
         class SharedMusicEngine {
             constructor() {
                 this.ctx = null;
                 this.muted = false;
                 this.volume = 0.65;
                 this.isPlaying = true;
-                this.sourceType = 'beat'; // 'beat' | 'youtube'
                 this.beatStyle = 'tactical';
-                this.songTitle = 'מקצב אקשן טקטי (מובנה)';
-                this.youtubeVideoId = null;
-                this.ytPlayer = null;
-                this.ytReady = false;
+                this.songTitle = '⚡ אקשן טקטי';
                 this.step = 0;
                 this.loopTimer = null;
                 this.currentTrackKey = 'beat:tactical';
@@ -643,9 +613,9 @@
             startBeatLoop() {
                 if (this.loopTimer) clearInterval(this.loopTimer);
                 this.loopTimer = setInterval(() => {
-                    if (this.muted || !this.isPlaying || this.sourceType !== 'beat') return;
+                    if (this.muted || !this.isPlaying) return;
                     this.playBeatStep();
-                }, 220);
+                }, 210);
             }
 
             playBeatStep() {
@@ -743,68 +713,30 @@
 
             setVolume(val) {
                 this.volume = Math.max(0, Math.min(1, val));
-                if (this.ytPlayer && this.ytReady) {
-                    try { this.ytPlayer.setVolume(Math.round(this.volume * 100)); } catch (e) {}
-                }
             }
 
             toggleMute() {
                 this.muted = !this.muted;
-                if (this.ytPlayer && this.ytReady) {
-                    try {
-                        if (this.muted) this.ytPlayer.mute();
-                        else this.ytPlayer.unMute();
-                    } catch (e) {}
-                }
                 this.updateMusicUI();
                 return this.muted;
             }
 
             setBeatTrack(beatStyle, title, broadcast = true) {
-                this.sourceType = 'beat';
+                this.ensureContext();
                 this.beatStyle = beatStyle;
                 this.songTitle = title;
-                this.youtubeVideoId = null;
                 this.isPlaying = true;
                 this.currentTrackKey = `beat:${beatStyle}`;
-                if (this.ytPlayer && this.ytReady) {
-                    try { this.ytPlayer.stopVideo(); } catch (e) {}
-                }
                 this.startBeatLoop();
                 this.updateMusicUI();
                 if (broadcast) broadcastMusicStateToRoom();
             }
 
-            setYouTubeTrack(videoId, title, broadcast = true) {
-                this.ensureContext();
-                this.sourceType = 'youtube';
-                this.youtubeVideoId = videoId;
-                this.songTitle = title;
-                this.isPlaying = true;
-                this.currentTrackKey = `yt:${videoId}`;
-
-                if (this.ytPlayer && this.ytReady) {
-                    try {
-                        this.ytPlayer.loadVideoById(videoId);
-                        this.ytPlayer.setVolume(Math.round(this.volume * 100));
-                        if (!this.muted) this.ytPlayer.unMute();
-                        this.ytPlayer.playVideo();
-                    } catch (e) {}
-                } else {
-                    // Fallback audio beat while YouTube player finishes loading
-                    this.startBeatLoop();
-                }
-                this.updateMusicUI();
-                if (broadcast) broadcastMusicStateToRoom();
-            }
-
             togglePlayPause(broadcast = true) {
+                this.ensureContext();
                 this.isPlaying = !this.isPlaying;
-                if (this.sourceType === 'youtube' && this.ytPlayer && this.ytReady) {
-                    try {
-                        if (this.isPlaying) this.ytPlayer.playVideo();
-                        else this.ytPlayer.pauseVideo();
-                    } catch (e) {}
+                if (this.isPlaying) {
+                    this.startBeatLoop();
                 }
                 this.updateMusicUI();
                 if (broadcast) broadcastMusicStateToRoom();
@@ -812,43 +744,27 @@
 
             stopMusic(broadcast = true) {
                 this.isPlaying = false;
-                if (this.ytPlayer && this.ytReady) {
-                    try { this.ytPlayer.stopVideo(); } catch (e) {}
-                }
                 this.updateMusicUI();
                 if (broadcast) broadcastMusicStateToRoom();
             }
 
             applyRoomMusic(musicData) {
                 if (!musicData) return;
-                const incomingKey = `${musicData.sourceType}:${musicData.videoId || musicData.beatStyle}:${musicData.isPlaying}`;
-                if (incomingKey === this._lastAppliedRoomKey) return;
-                this._lastAppliedRoomKey = incomingKey;
+                const style = musicData.beatStyle || 'tactical';
+                const incomingKey = `beat:${style}`;
 
-                this.songTitle = musicData.title || 'שיר משותף';
-                this.isPlaying = musicData.isPlaying !== false;
-
-                if (musicData.sourceType === 'youtube' && musicData.videoId) {
-                    if (this.youtubeVideoId !== musicData.videoId) {
-                        this.setYouTubeTrack(musicData.videoId, this.songTitle, false);
-                    }
-                    if (this.ytPlayer && this.ytReady) {
-                        try {
-                            if (this.isPlaying) this.ytPlayer.playVideo();
-                            else this.ytPlayer.pauseVideo();
-                        } catch (e) {}
-                    }
-                } else {
-                    const style = musicData.beatStyle || 'tactical';
-                    if (this.sourceType !== 'beat' || this.beatStyle !== style) {
-                        this.setBeatTrack(style, this.songTitle, false);
-                    }
+                if (incomingKey !== this.currentTrackKey) {
+                    this.setBeatTrack(style, musicData.title || '⚡ אקשן טקטי', false);
                 }
-                this.updateMusicUI();
+                if (typeof musicData.isPlaying === 'boolean' && musicData.isPlaying !== this.isPlaying) {
+                    this.isPlaying = musicData.isPlaying;
+                    if (this.isPlaying) this.startBeatLoop();
+                    this.updateMusicUI();
+                }
             }
 
             updateMusicUI() {
-                const shortTitle = this.songTitle || 'שיר לכולם';
+                const shortTitle = this.songTitle || 'מקצב לכולם';
                 const hudLabel = document.getElementById('hud-song-label');
                 const lobbyLabel = document.getElementById('lobby-song-name');
                 const nowPlaying = document.getElementById('dj-now-playing-title');
@@ -863,36 +779,20 @@
                     if (this.isPlaying && !this.muted) hudEq.classList.remove('eq-paused');
                     else hudEq.classList.add('eq-paused');
                 }
+
+                document.querySelectorAll('.beat-preset-btn').forEach(btn => {
+                    if (btn.dataset.beat === this.beatStyle) {
+                        btn.classList.add('border-indigo-400', 'bg-indigo-600/25');
+                        btn.classList.remove('border-slate-700');
+                    } else {
+                        btn.classList.remove('border-indigo-400', 'bg-indigo-600/25');
+                        btn.classList.add('border-slate-700');
+                    }
+                });
             }
         }
 
         const musicEngine = new SharedMusicEngine();
-
-        window.onYouTubeIframeAPIReady = function () {
-            try {
-                musicEngine.ytPlayer = new YT.Player('yt-player', {
-                    height: '1',
-                    width: '1',
-                    videoId: '',
-                    playerVars: {
-                        autoplay: 1,
-                        controls: 0,
-                        playsinline: 1
-                    },
-                    events: {
-                        onReady: () => {
-                            musicEngine.ytReady = true;
-                            musicEngine.ytPlayer.setVolume(Math.round(musicEngine.volume * 100));
-                            if (musicEngine.sourceType === 'youtube' && musicEngine.youtubeVideoId) {
-                                musicEngine.ytPlayer.loadVideoById(musicEngine.youtubeVideoId);
-                            }
-                        }
-                    }
-                });
-            } catch (e) {
-                console.warn("YouTube IFrame init skipped:", e);
-            }
-        };
 
         // ==========================================
         // 3. GAME CONSTANTS, STEERING & STATE
@@ -1016,7 +916,7 @@
                 lives: 3,
                 maxLives: 3,
                 alive: true,
-                invulnTimer: 1.5,
+                invulnTimer: 0.25,
                 fireCooldown: 0,
                 recoilOffset: 0,
                 muzzleFlash: 0,
@@ -1024,8 +924,13 @@
                 shotSeq: 0,
                 lastRemoteShotSeq: 0,
                 lastServerTime: performance.now(),
-                netBuffer: [],
-                renderDelayMs: 75,
+                serverX: spawnX,
+                serverY: spawnY,
+                serverVx: 0,
+                serverVy: 0,
+                lastSentX: spawnX,
+                lastSentY: spawnY,
+                lastSentAngle: startAngle,
                 aiTimer: Math.random() * 0.6,
                 aiMoveAngle: startAngle,
                 aiStrafeDir: Math.random() < 0.5 ? 1 : -1
@@ -1047,9 +952,7 @@
         async function broadcastMusicStateToRoom() {
             if (!STATE.roomCode) return;
             const payload = {
-                sourceType: musicEngine.sourceType,
                 beatStyle: musicEngine.beatStyle,
-                videoId: musicEngine.youtubeVideoId,
                 title: musicEngine.songTitle,
                 isPlaying: musicEngine.isPlaying,
                 updatedAt: Date.now()
@@ -1077,9 +980,7 @@
                 fillBots: true,
                 createdAt: Date.now(),
                 music: {
-                    sourceType: musicEngine.sourceType,
                     beatStyle: musicEngine.beatStyle,
-                    videoId: musicEngine.youtubeVideoId,
                     title: musicEngine.songTitle,
                     isPlaying: musicEngine.isPlaying
                 },
@@ -1524,49 +1425,25 @@
                 }
             });
 
-            // 2. Sync remote movement, velocity, rotation and shots smoothly
+            // 2. Sync remote movement, velocity, rotation and shots at exact 1:1 speed without smearing
             Object.values(players).forEach(pData => {
                 if (pData.uid === myUid) return;
                 const unit = STATE.units.find(u => u.uid === pData.uid);
                 if (!unit) return;
 
                 if (typeof pData.x === 'number' && typeof pData.y === 'number') {
-                    if (!Array.isArray(unit.netBuffer)) unit.netBuffer = [];
-                    const sampleTime = now;
-                    const lastSample = unit.netBuffer[unit.netBuffer.length - 1];
-
-                    // Avoid duplicate identical packets
-                    if (!lastSample || lastSample.x !== pData.x || lastSample.y !== pData.y || lastSample.angle !== pData.angle) {
-                        unit.netBuffer.push({
-                            t: sampleTime,
-                            x: pData.x,
-                            y: pData.y,
-                            vx: typeof pData.vx === 'number' ? pData.vx : 0,
-                            vy: typeof pData.vy === 'number' ? pData.vy : 0,
-                            angle: typeof pData.angle === 'number' ? pData.angle : unit.angle,
-                            turretAngle: typeof pData.turretAngle === 'number' ? pData.turretAngle : unit.turretAngle
-                        });
-                        if (unit.netBuffer.length > 10) {
-                            unit.netBuffer.shift();
-                        }
-                    }
-
+                    unit.serverX = pData.x;
+                    unit.serverY = pData.y;
+                    unit.serverVx = typeof pData.vx === 'number' ? pData.vx : 0;
+                    unit.serverVy = typeof pData.vy === 'number' ? pData.vy : 0;
                     unit.targetX = pData.x;
                     unit.targetY = pData.y;
-                    unit.lastServerTime = sampleTime;
+                    unit.lastServerTime = now;
 
-                    if (Math.hypot(pData.x - unit.x, pData.y - unit.y) > 420) {
+                    // Snap only if teleported very far away (e.g. match start/reset)
+                    if (Math.hypot(pData.x - unit.x, pData.y - unit.y) > 360) {
                         unit.x = pData.x;
                         unit.y = pData.y;
-                        unit.netBuffer = [{
-                            t: sampleTime,
-                            x: pData.x,
-                            y: pData.y,
-                            vx: 0,
-                            vy: 0,
-                            angle: pData.angle ?? unit.angle,
-                            turretAngle: pData.turretAngle ?? unit.turretAngle
-                        }];
                     }
                 }
                 if (typeof pData.angle === 'number') {
@@ -1608,17 +1485,15 @@
                 ts: Date.now()
             };
 
-            const existingEvents = Array.isArray(STATE.roomData?.damageEvents) ? STATE.roomData.damageEvents.slice(-24) : [];
-            const updatedEvents = [...existingEvents, newEvent];
-
-            const updates = {
-                damageEvents: updatedEvents,
-                [`players.${targetUnit.uid}.lives`]: Math.max(0, targetUnit.lives)
-            };
-
             const blueAlive = STATE.units.filter(u => u.team === 'blue' && u.alive).length;
             const redAlive = STATE.units.filter(u => u.team === 'red' && u.alive).length;
-            if (blueAlive === 0 || redAlive === 0) {
+            const isMatchOver = (blueAlive === 0 || redAlive === 0);
+
+            const updates = {
+                damageEvents: arrayUnion(newEvent),
+                [`players.${targetUnit.uid}.lives`]: Math.max(0, targetUnit.lives)
+            };
+            if (isMatchOver) {
                 updates.status = 'finished';
             }
 
@@ -1629,67 +1504,71 @@
                     console.warn("Report hit failed:", e);
                 }
             } else if (STATE.roomData) {
-                STATE.roomData.damageEvents = updatedEvents;
+                const existingEvents = Array.isArray(STATE.roomData.damageEvents) ? STATE.roomData.damageEvents.slice(-24) : [];
+                STATE.roomData.damageEvents = [...existingEvents, newEvent];
                 if (STATE.roomData.players?.[targetUnit.uid]) {
                     STATE.roomData.players[targetUnit.uid].lives = Math.max(0, targetUnit.lives);
                 }
-                if (updates.status) STATE.roomData.status = updates.status;
+                if (isMatchOver) STATE.roomData.status = 'finished';
                 saveLocalRoom(STATE.roomCode, STATE.roomData);
             }
         }
 
         function updateRemoteUnit(unit, dt) {
             if (!unit.alive) return;
+            if (unit.invulnTimer > 0) unit.invulnTimer -= dt;
             if (unit.fireCooldown > 0) unit.fireCooldown -= dt;
             if (unit.recoilOffset > 0) unit.recoilOffset = Math.max(0, unit.recoilOffset - dt * 36);
             if (unit.muzzleFlash > 0) unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
 
             const now = performance.now();
-            const buf = unit.netBuffer || [];
+            const packetAgeSec = Math.max(0, (now - (unit.lastServerTime || now)) / 1000);
 
-            if (buf.length >= 2) {
-                const renderTime = now - (unit.renderDelayMs || 75);
+            // Extrapolate smoothly with exact reported velocity up to 240ms so opponent moves at 1:1 speed
+            const activeVx = packetAgeSec < 0.24 ? (unit.serverVx || 0) : 0;
+            const activeVy = packetAgeSec < 0.24 ? (unit.serverVy || 0) : 0;
 
-                while (buf.length > 2 && buf[1].t <= renderTime) {
-                    buf.shift();
-                }
+            unit.serverX += activeVx * dt;
+            unit.serverY += activeVy * dt;
 
-                const s0 = buf[0];
-                const s1 = buf[1];
-                const span = Math.max(1, s1.t - s0.t);
-                const alpha = Math.max(0, Math.min(1, (renderTime - s0.t) / span));
+            // Advance unit by exact velocity + crisp critically-damped positional convergence
+            unit.x += activeVx * dt;
+            unit.y += activeVy * dt;
 
-                const desiredX = s0.x + (s1.x - s0.x) * alpha;
-                const desiredY = s0.y + (s1.y - s0.y) * alpha;
+            const errX = unit.serverX - unit.x;
+            const errY = unit.serverY - unit.y;
+            const errDist = Math.hypot(errX, errY);
 
-                const diffAngle = normalizeAngle(s1.angle - s0.angle);
-                const desiredAngle = normalizeAngle(s0.angle + diffAngle * alpha);
-
-                const diffTurret = normalizeAngle(s1.turretAngle - s0.turretAngle);
-                const desiredTurret = normalizeAngle(s0.turretAngle + diffTurret * alpha);
-
-                const blend = 1 - Math.exp(-30 * dt);
-                unit.x += (desiredX - unit.x) * blend;
-                unit.y += (desiredY - unit.y) * blend;
-                unit.angle = rotateTowards(unit.angle, desiredAngle, 32 * dt);
-                unit.turretAngle = rotateTowards(unit.turretAngle, desiredTurret, 32 * dt);
-            } else if (buf.length === 1) {
-                const s0 = buf[0];
-                const blend = 1 - Math.exp(-20 * dt);
-                unit.x += (s0.x - unit.x) * blend;
-                unit.y += (s0.y - unit.y) * blend;
-                unit.angle = rotateTowards(unit.angle, s0.angle, 24 * dt);
-                unit.turretAngle = rotateTowards(unit.turretAngle, s0.turretAngle, 24 * dt);
+            if (errDist > 0.2) {
+                const corrRate = errDist > 60 ? 22 : 16;
+                const alpha = 1 - Math.exp(-corrRate * dt);
+                unit.x += errX * alpha;
+                unit.y += errY * alpha;
             }
+
+            resolveUnitCollisions(unit);
+
+            // Crisp 1:1 rotation sync
+            unit.angle = rotateTowards(unit.angle, unit.targetAngle, 26 * dt);
+            unit.turretAngle = rotateTowards(unit.turretAngle, unit.targetTurretAngle, 26 * dt);
         }
 
         async function syncLocalPlayerToFirestore(now, forceImmediate = false) {
             if (STATE.mode !== 'online' || !STATE.roomCode) return;
-            if (!forceImmediate && now - STATE.lastNetSync < 25) return;
-            if (STATE.netSyncInFlight && !forceImmediate) return;
 
             const localUnit = STATE.units.find(u => u.isLocalPlayer);
             if (!localUnit) return;
+
+            const movedSinceLast = Math.hypot(localUnit.x - (localUnit.lastSentX || 0), localUnit.y - (localUnit.lastSentY || 0));
+            const rotatedSinceLast = Math.abs(normalizeAngle(localUnit.angle - (localUnit.lastSentAngle || 0)));
+            const isMoving = Math.hypot(localUnit.vx || 0, localUnit.vy || 0) > 5;
+
+            // Smart rate limit: 65ms while moving, 320ms while idle, immediate on action/direction change
+            const minInterval = isMoving ? 65 : 320;
+            if (!forceImmediate && (now - STATE.lastNetSync < minInterval)) return;
+            if (!forceImmediate && movedSinceLast < 1.5 && rotatedSinceLast < 0.04 && (now - STATE.lastNetSync < 320)) return;
+            if (STATE.netSyncInFlight && !forceImmediate) return;
+
             const uid = getActiveUid();
 
             const payload = {
@@ -1704,6 +1583,9 @@
             };
 
             STATE.lastNetSync = now;
+            localUnit.lastSentX = localUnit.x;
+            localUnit.lastSentY = localUnit.y;
+            localUnit.lastSentAngle = localUnit.angle;
 
             if (cloudReady && db) {
                 STATE.netSyncInFlight = true;
@@ -2035,7 +1917,7 @@
 
                 for (const unit of STATE.units) {
                     if (!unit.alive || unit.team === b.team || unit.id === b.ownerId) continue;
-                    const hitPadding = (STATE.mode === 'online' && unit.isRemote) ? 10 : 0;
+                    const hitPadding = (STATE.mode === 'online' && unit.isRemote) ? 16 : 0;
                     const dist = Math.hypot(b.x - unit.x, b.y - unit.y);
                     if (dist < unit.radius + BULLET_RADIUS + hitPadding) {
                         STATE.bullets.splice(i, 1);
@@ -2532,13 +2414,13 @@
             }
         });
 
-        // DJ Modal & Israeli Songs
+        // DJ Modal & Built-in Beats
         const djModal = document.getElementById('dj-modal');
         const openDjModal = () => {
             musicEngine.ensureContext();
             document.getElementById('dj-sync-subtitle').textContent = STATE.roomCode
-                ? `מחובר לחדר ${STATE.roomCode} — כל שיר שתבחר יתנגן אצל כל החברים!`
-                : 'בחר שיר ישראלי או מקצב לזירה שלך';
+                ? `מחובר לחדר ${STATE.roomCode} — המקצב שתבחר מתנגן אצל כולם!`
+                : 'בחר מקצב אקשן או טראנס לזירה שלך';
             djModal.classList.remove('hidden');
         };
         document.getElementById('open-dj-lobby-btn').addEventListener('click', openDjModal);
@@ -2563,127 +2445,14 @@
             musicEngine.setVolume(val / 100);
         });
 
-        // Populate Israeli Song Presets
-        const presetsGrid = document.getElementById('israeli-presets-grid');
-        ISRAELI_PRESETS.forEach(song => {
-            const btn = document.createElement('button');
-            btn.className = 'p-2.5 rounded-xl bg-slate-800/90 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-400 text-right flex items-center justify-between transition';
-            btn.innerHTML = `
-                <div class="min-w-0">
-                    <div class="text-xs font-black text-white truncate">${song.title}</div>
-                    <div class="text-[10px] text-indigo-300 font-bold">לחץ להשמעה לכולם 🎵</div>
-                </div>
-                <span class="text-sm shrink-0 mr-2">▶️</span>
-            `;
-            btn.addEventListener('click', () => {
-                if (song.videoId) {
-                    musicEngine.setYouTubeTrack(song.videoId, song.title, true);
-                    showToast(`משדר לכולם: ${song.title} 🎧`);
-                } else {
-                    searchAndPlayFirstYouTubeMatch(song.query, song.title);
-                }
-            });
-            presetsGrid.appendChild(btn);
-        });
-
         // Built-in Beats Presets
         document.querySelectorAll('.beat-preset-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 const beat = btn.dataset.beat;
-                const label = btn.textContent.trim();
+                const label = btn.querySelector('span')?.textContent.trim() || btn.textContent.trim();
                 musicEngine.setBeatTrack(beat, label, true);
                 showToast(`מתנגן לכולם: ${label} 🎶`);
             });
-        });
-
-        // YouTube Search via Piped / Invidious Public APIs
-        async function queryYouTubePublicSearch(query) {
-            const endpoints = [
-                `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(query)}&filter=music_songs`,
-                `https://pipedapi.adminforge.de/search?q=${encodeURIComponent(query)}&filter=videos`,
-                `https://invidious.nerdvpn.de/api/v1/search?q=${encodeURIComponent(query)}&type=video`
-            ];
-
-            for (const url of endpoints) {
-                try {
-                    const controller = new AbortController();
-                    const timer = setTimeout(() => controller.abort(), 3500);
-                    const res = await fetch(url, { signal: controller.signal });
-                    clearTimeout(timer);
-                    if (!res.ok) continue;
-                    const data = await res.json();
-
-                    if (Array.isArray(data)) {
-                        return data.slice(0, 6).map(item => ({
-                            videoId: item.videoId,
-                            title: item.title,
-                            author: item.author || ''
-                        })).filter(x => x.videoId);
-                    }
-                    if (data && Array.isArray(data.items)) {
-                        return data.items.slice(0, 6).map(item => {
-                            const vid = (item.url || '').split('v=')[1] || '';
-                            return {
-                                videoId: vid,
-                                title: item.title,
-                                author: item.uploaderName || ''
-                            };
-                        }).filter(x => x.videoId);
-                    }
-                } catch (e) {}
-            }
-            return [];
-        }
-
-        async function searchAndPlayFirstYouTubeMatch(query, displayTitle) {
-            showToast(`מחפש את "${displayTitle}"... 🎵`);
-            const results = await queryYouTubePublicSearch(query);
-            if (results.length > 0) {
-                musicEngine.setYouTubeTrack(results[0].videoId, displayTitle, true);
-                showToast(`משדר לכולם: ${displayTitle} 🎧`);
-            } else {
-                musicEngine.setBeatTrack('mizrahit', `${displayTitle} (מקצב חפלה)`, true);
-                showToast(`מנגן מקצב חפלה לכולם! 🥁`);
-            }
-        }
-
-        async function searchAndShowIsraeliSongs() {
-            const q = document.getElementById('yt-search-input').value.trim();
-            if (!q) return;
-            const box = document.getElementById('yt-search-results');
-            box.innerHTML = '<div class="text-xs text-slate-400 py-2 text-center">מחפש שירים... ⏳</div>';
-
-            const results = await queryYouTubePublicSearch(q);
-            box.innerHTML = '';
-
-            if (results.length === 0) {
-                box.innerHTML = '<div class="text-xs text-amber-300 py-1.5 text-center">לא נמצאו תוצאות כרגע — בחר מהלהיטים המוכנים למטה!</div>';
-                return;
-            }
-
-            results.forEach(item => {
-                const row = document.createElement('div');
-                row.className = 'flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-900/90 border border-slate-700';
-                row.innerHTML = `
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-white truncate">${item.title}</div>
-                        <div class="text-[10px] text-slate-400 truncate">${item.author}</div>
-                    </div>
-                    <button class="broadcast-song-btn px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] shrink-0">
-                        שדר לכולם 📡
-                    </button>
-                `;
-                row.querySelector('.broadcast-song-btn').addEventListener('click', () => {
-                    musicEngine.setYouTubeTrack(item.videoId, item.title, true);
-                    showToast(`משדר לכולם: ${item.title} 🎵`);
-                });
-                box.appendChild(row);
-            });
-        }
-
-        document.getElementById('yt-search-btn').addEventListener('click', searchAndShowIsraeliSongs);
-        document.getElementById('yt-search-input').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') searchAndShowIsraeliSongs();
         });
 
         // Sound Mute Toggles
@@ -2736,13 +2505,19 @@
         }
         document.getElementById('pause-btn').addEventListener('click', togglePause);
         document.getElementById('resume-btn').addEventListener('click', togglePause);
-
         document.getElementById('restart-btn').addEventListener('click', () => {
             document.getElementById('pause-modal').classList.add('hidden');
             if (STATE.mode === 'online' && STATE.isHost) {
                 startOnlineMatchAsHost();
             } else {
                 startSoloMatch();
+            }
+        });
+
+        // Start default built-in beat on first user interaction
+        window.addEventListener('pointerdown', () => {
+            if (!musicEngine.loopTimer) {
+                musicEngine.startBeatLoop();
             }
         });
 
@@ -2794,6 +2569,78 @@
                 musicEngine.startBeatLoop();
             }
         }, { once: true });
+
+        // ==========================================
+        // 7. AUTO-UPDATE DETECTOR ("עדכן עכשיו")
+        // ==========================================
+        const CURRENT_APP_VERSION = 'v1.4';
+        let baselineHtmlSignature = null;
+        let updateBannerShown = false;
+
+        function computeHtmlSignature(htmlText) {
+            let hash = 0;
+            for (let i = 0; i < htmlText.length; i++) {
+                hash = ((hash << 5) - hash) + htmlText.charCodeAt(i);
+                hash |= 0;
+            }
+            return `${htmlText.length}_${hash}`;
+        }
+
+        function showNewVersionPrompt(detectedVersionLabel) {
+            if (updateBannerShown) return;
+            updateBannerShown = true;
+            const banner = document.getElementById('update-banner');
+            const sub = document.getElementById('update-version-sub');
+            if (detectedVersionLabel && sub) {
+                sub.textContent = `גרסה חדשה זמינה (${detectedVersionLabel})`;
+            }
+            if (banner) banner.classList.remove('hidden');
+        }
+
+        async function checkForSiteUpdate(isInitial = false) {
+            if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+            try {
+                const cleanUrl = window.location.href.split('#')[0].split('?')[0];
+                const bustUrl = `${cleanUrl}?_vcheck=${Date.now()}`;
+                const res = await fetch(bustUrl, {
+                    cache: 'no-store',
+                    headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' }
+                });
+                if (!res.ok) return;
+                const html = await res.text();
+                if (!html || html.length < 500) return;
+
+                const sig = computeHtmlSignature(html);
+                const verMatch = html.match(/CURRENT_APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+                const remoteVersion = verMatch ? verMatch[1] : null;
+
+                if (isInitial || !baselineHtmlSignature) {
+                    baselineHtmlSignature = sig;
+                    if (remoteVersion && remoteVersion !== CURRENT_APP_VERSION) {
+                        showNewVersionPrompt(remoteVersion);
+                    }
+                    return;
+                }
+
+                if (sig !== baselineHtmlSignature || (remoteVersion && remoteVersion !== CURRENT_APP_VERSION)) {
+                    showNewVersionPrompt(remoteVersion || 'גרסה חדשה');
+                }
+            } catch (e) {}
+        }
+
+        document.getElementById('apply-update-now-btn').addEventListener('click', () => {
+            const baseUrl = window.location.href.split('#')[0].split('?')[0];
+            window.location.replace(`${baseUrl}?v=${Date.now()}`);
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                checkForSiteUpdate(false);
+            }
+        });
+
+        checkForSiteUpdate(true);
+        setInterval(() => checkForSiteUpdate(false), 20000);
 
         initMultiplayerCloud();
         requestAnimationFrame(gameLoop);
