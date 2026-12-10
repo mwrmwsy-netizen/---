@@ -221,8 +221,23 @@
 
             <!-- PANEL 2: ONLINE MULTIPLAYER WITH FRIENDS -->
             <div id="panel-online" class="hidden">
-                <div id="online-status-banner" class="mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold text-center">
-                    מתחבר לשרת המשחקים...
+                <div class="flex items-center justify-between gap-2 mb-3">
+                    <div id="online-status-banner" class="flex-1 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold text-center">
+                        מתחבר לשרת המשחקים...
+                    </div>
+                    <button id="toggle-cloud-cfg-btn" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-sky-300 shrink-0 transition" title="חיבור ענן Firebase">
+                        ⚙️ ענן
+                    </button>
+                </div>
+
+                <!-- Optional Firebase Config Box for GitHub Pages -->
+                <div id="cloud-cfg-box" class="hidden mb-3 p-3 rounded-2xl bg-slate-900/95 border border-sky-500/40 space-y-2 text-xs">
+                    <div class="font-extrabold text-sky-300">☁️ חיבור פרויקט Firebase (למשחק מ-GitHub בין מכשירים):</div>
+                    <textarea id="firebase-cfg-input" rows="3" placeholder='הדבק כאן את ה-firebaseConfig שלך (JSON או אובייקט)...' class="w-full bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-xl p-2 text-[11px] font-mono text-emerald-300 outline-none custom-scroll"></textarea>
+                    <div class="flex gap-2">
+                        <button id="save-cloud-cfg-btn" class="flex-1 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black transition">שמור והתחבר לענן ✅</button>
+                        <button id="close-cloud-cfg-btn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition">סגור</button>
+                    </div>
                 </div>
 
                 <!-- Create or Join Room -->
@@ -424,104 +439,104 @@
             </div>
 
             <button id="save-steering-btn" class="mt-4 w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm transition flex items-center justify-center gap-2">
-                <span>↩️</span>
-                <span>שמור וחזור</span>
-            </button>
-        </div>
-    </div>
-
-    <!-- Pause / In-Match Options Modal -->
-    <div id="pause-modal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
-        <div class="glass-panel max-w-sm w-full rounded-3xl p-6 text-center text-white shadow-2xl">
-            <h2 class="text-2xl font-black mb-1">תפריט קרב</h2>
-            <p id="pause-room-info" class="text-slate-300 text-xs mb-5">התאמת שליטה, מוזיקה או יציאה</p>
-            <div class="flex flex-col gap-2.5">
-                <button id="resume-btn" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold transition">המשך קרב ▶️</button>
-                <button id="pause-dj-btn" class="w-full py-3 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/50 text-indigo-200 font-bold transition">🎵 עמדת מקצבי קרב</button>
-                <button id="pause-steering-btn" class="w-full py-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-bold transition">⚙️ הגדרות סבסוב 360°</button>
-                <button id="restart-btn" class="w-full py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold transition">התחל קרב חדש 🔄</button>
-                <button id="menu-btn" class="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold transition">🚪 יציאה לתפריט</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Victory / Defeat Modal -->
-    <div id="end-modal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
-        <div class="glass-panel max-w-md w-full rounded-3xl p-6 sm:p-8 text-center text-white shadow-2xl border-2 border-slate-700">
-            <div id="end-emoji" class="text-5xl mb-2">🏆</div>
-            <h2 id="end-title" class="text-3xl font-black mb-2">ניצחון!</h2>
-            <p id="end-subtitle" class="text-slate-300 text-sm mb-6">הקבוצה שלך שלטה בזירה!</p>
-            <div class="flex gap-3">
-                <button id="back-menu-btn" class="flex-1 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold transition">
-                    תפריט ראשי
-                </button>
-                <button id="play-again-btn" class="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black transition">
-                    קרב חוזר 🔄
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Toast Notification -->
-    <div id="toast-msg" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-slate-700 text-white text-xs sm:text-sm font-extrabold shadow-xl"></div>
-
-    <!-- Auto-Update Banner (Appears automatically when a new GitHub version is deployed) -->
-    <div id="update-banner" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md bg-gradient-to-r from-emerald-600 to-teal-600 border-2 border-emerald-300 text-white rounded-2xl p-3.5 shadow-2xl flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 min-w-0">
-            <span class="text-2xl shrink-0">🚀</span>
-            <div class="min-w-0">
-                <div class="text-sm font-black leading-tight">עלתה גרסה חדשה למשחק!</div>
-                <div id="update-version-sub" class="text-[11px] text-emerald-100 font-bold truncate">לחץ כדי לטעון את העדכון האחרון</div>
-            </div>
-        </div>
-        <button id="apply-update-now-btn" class="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-950 font-black text-xs sm:text-sm shadow-md shrink-0 transition active:scale-95">
-            עדכן עכשיו 🔄
-        </button>
-    </div>
-
-    <!-- Firebase SDK + Game & Music Engine -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, arrayUnion } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-        // ==========================================
-        // 1. CLOUD MULTIPLAYER & LOCAL ROOM STORAGE
-        // ==========================================
-        let db = null;
-        let auth = null;
-        let cloudReady = false;
-        let currentUser = null;
-        let roomUnsubscribe = null;
-        let localRoomPollTimer = null;
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'tactical-arena-v1';
-
-        function getActiveUid() {
-            if (currentUser && currentUser.uid) return currentUser.uid;
-            let guestUid = localStorage.getItem('tactical_guest_uid');
-            if (!guestUid) {
-                guestUid = 'guest_' + Math.random().toString(36).slice(2, 10);
-                localStorage.setItem('tactical_guest_uid', guestUid);
-            }
-            return guestUid;
-        }
-
-        function getRoomDocRef(code) {
-            return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
-        }
-
-        function saveLocalRoom(code, data) {
+        function parseFlexibleFirebaseConfig(raw) {
+            if (!raw || typeof raw !== 'string') return null;
+            const trimmed = raw.trim();
+            if (!trimmed) return null;
             try {
-                localStorage.setItem(`tactical_room_${code}`, JSON.stringify(data));
-            } catch (e) {}
-        }
-
-        function loadLocalRoom(code) {
-            try {
-                const raw = localStorage.getItem(`tactical_room_${code}`);
-                return raw ? JSON.parse(raw) : null;
+                return JSON.parse(trimmed);
             } catch (e) {
-                return null;
+                try {
+                    const objMatch = trimmed.match(/\{[\s\S]*\}/);
+                    if (!objMatch) return null;
+                    const jsonified = objMatch[0]
+                        .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
+                        .replace(/'/g, '"')
+                        .replace(/,\s*}/g, '}');
+                    return JSON.parse(jsonified);
+                } catch (e2) {
+                    return null;
+                }
+            }
+        }
+
+        function resolveFirebaseConfig() {
+            // 1. Environment-provided config
+            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                try {
+                    return typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+                } catch (e) {}
+            }
+            // 2. URL query parameter (?cfg=...) shared by host
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const urlCfg = params.get('cfg');
+                if (urlCfg) {
+                    const decoded = JSON.parse(atob(decodeURIComponent(urlCfg)));
+                    if (decoded && decoded.apiKey) {
+                        localStorage.setItem('tactical_firebase_cfg', JSON.stringify(decoded));
+                        return decoded;
+                    }
+                }
+            } catch (e) {}
+            // 3. Previously saved config in localStorage
+            try {
+                const saved = localStorage.getItem('tactical_firebase_cfg');
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    if (parsed && parsed.apiKey) return parsed;
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        async function initMultiplayerCloud() {
+            const savedName = localStorage.getItem('tactical_player_name');
+            if (savedName) {
+                const nameInput = document.getElementById('player-name-input');
+                if (nameInput) nameInput.value = savedName;
+            }
+
+            const params = new URLSearchParams(window.location.search);
+            const autoRoom = params.get('room');
+            if (autoRoom) {
+                const joinInput = document.getElementById('join-code-input');
+                if (joinInput) joinInput.value = autoRoom.toUpperCase();
+                document.getElementById('tab-online')?.click();
+            }
+
+            try {
+                const cfg = resolveFirebaseConfig();
+                if (cfg && cfg.apiKey) {
+                    const cfgInput = document.getElementById('firebase-cfg-input');
+                    if (cfgInput) cfgInput.value = JSON.stringify(cfg, null, 2);
+
+                    const app = initializeApp(cfg);
+                    auth = getAuth(app);
+                    db = getFirestore(app);
+
+                    onAuthStateChanged(auth, (user) => {
+                        if (user) {
+                            currentUser = user;
+                            cloudReady = true;
+                            setOnlineStatusBanner('מחובר לענן המשחקים ✅ פתח חדר או הצטרף לחבר', 'ok');
+                            if (autoRoom && !STATE.roomCode) {
+                                joinOnlineRoom();
+                            }
+                        }
+                    });
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } else {
+                    setOnlineStatusBanner('מצב מקומי פעיל • לחץ על "⚙️ ענן" לחיבור Firebase מ-GitHub', 'warn');
+                }
+            } catch (err) {
+                console.warn('Cloud init fallback:', err);
+                setOnlineStatusBanner('שגיאה בחיבור לענן • בדוק הגדרות ב-"⚙️ ענן"', 'err');
             }
         }
 
@@ -2405,13 +2420,36 @@
         });
         document.getElementById('share-room-btn').addEventListener('click', () => {
             if (!STATE.roomCode) return;
-            const shareText = `בוא לשחק איתי בזירת הכלים הטקטיים! קוד חדר: ${STATE.roomCode}`;
+            const baseUrl = window.location.href.split('#')[0].split('?')[0];
+            const savedCfg = localStorage.getItem('tactical_firebase_cfg');
+            const cfgParam = savedCfg ? `&cfg=${encodeURIComponent(btoa(savedCfg))}` : '';
+            const inviteUrl = `${baseUrl}?room=${STATE.roomCode}${cfgParam}`;
+            const shareText = `בוא לשחק איתי בזירת הכלים הטקטיים! קוד חדר: ${STATE.roomCode}\n${inviteUrl}`;
             if (navigator.share) {
-                navigator.share({ title: 'זירת הכלים הטקטיים', text: shareText }).catch(() => {});
+                navigator.share({ title: 'זירת הכלים הטקטיים', text: shareText, url: inviteUrl }).catch(() => {});
             } else {
                 navigator.clipboard?.writeText(shareText).catch(() => {});
-                showToast('ההזמנה הועתקה! שלח בוואטסאפ לחברים 📲');
+                showToast('קישור ההזמנה הועתק! שלח בוואטסאפ לחברים 📲');
             }
+        });
+
+        // Cloud Config Modal Controls
+        document.getElementById('toggle-cloud-cfg-btn').addEventListener('click', () => {
+            document.getElementById('cloud-cfg-box').classList.toggle('hidden');
+        });
+        document.getElementById('close-cloud-cfg-btn').addEventListener('click', () => {
+            document.getElementById('cloud-cfg-box').classList.add('hidden');
+        });
+        document.getElementById('save-cloud-cfg-btn').addEventListener('click', () => {
+            const raw = document.getElementById('firebase-cfg-input').value;
+            const parsed = parseFlexibleFirebaseConfig(raw);
+            if (!parsed || !parsed.apiKey) {
+                showToast('פורמט firebaseConfig לא תקין — הדבק את האובייקט המלא');
+                return;
+            }
+            localStorage.setItem('tactical_firebase_cfg', JSON.stringify(parsed));
+            showToast('הגדרות הענן נשמרו! מתחבר מחדש... ☁️');
+            setTimeout(() => window.location.reload(), 500);
         });
 
         // DJ Modal & Built-in Beats
